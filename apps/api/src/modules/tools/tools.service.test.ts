@@ -137,6 +137,48 @@ describe('discovery', () => {
   });
 });
 
+describe('discovery: names that can go to a model', () => {
+  const remote = (name: string) => ({
+    name,
+    description: '',
+    inputSchema: { type: 'object' as const },
+    readOnlyHint: true,
+  });
+  const withTools = (names: string[], server = 'hr') =>
+    build([{ name: server, server: { url: 'http://unused.invalid/mcp' } }], {
+      connector: {
+        listTools: () => Promise.resolve(names.map(remote)),
+        callTool: () => Promise.reject(new Error('not called')),
+      },
+    });
+
+  it('keeps usable tools and skips, one by one, those whose wire name is invalid', async () => {
+    const tools = await withTools([
+      'get_leave_balance',
+      'has.dot',
+      'has space',
+      'x'.repeat(62), // "hr__" + 62 characters is over 64
+      'ok-name',
+    ]);
+    expect(tools.definitions().map((t) => t.name)).toEqual(['hr.get_leave_balance', 'hr.ok-name']);
+    expect(tools.status()).toEqual([{ name: 'hr', ok: true, toolCount: 2 }]);
+  });
+
+  it('skips a server whose tools would be ambiguous on the wire', async () => {
+    // "hr_" + "leave" and "hr" + "_leave" would both be "hr___leave" on the wire.
+    expect((await withTools(['leave'], 'hr_')).definitions()).toEqual([]);
+    expect((await withTools(['leave'], 'h__r')).definitions()).toEqual([]);
+    expect((await withTools(['_leave'], 'hr')).definitions().map((t) => t.name)).toEqual([
+      'hr._leave',
+    ]);
+  });
+
+  it('skips a second tool that would collide with the first', async () => {
+    const tools = await withTools(['dup', 'other', 'dup']);
+    expect(tools.definitions().map((t) => t.name)).toEqual(['hr.dup', 'hr.other']);
+  });
+});
+
 describe('prepare: checks before anything is called', () => {
   it('answers an unknown tool with the list of real ones', async () => {
     const tools = await build([{ name: 'hr', server: await fake() }]);
@@ -146,7 +188,7 @@ describe('prepare: checks before anything is called', () => {
       outcome: { failure: 'unknown_tool', isError: true },
     });
     if (prepared.ready) throw new Error('unreachable');
-    expect(prepared.outcome.content).toContain('hr.apply_leave');
+    expect(prepared.outcome.content).toContain('hr__apply_leave'); // the name the model knows
   });
 
   it('validates arguments with the shared zod schema and says what is wrong', async () => {

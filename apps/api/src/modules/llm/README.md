@@ -23,6 +23,13 @@ One interface for "something that answers", with a real and a fake implementatio
   **Scripted tool calls**: `rules[].toolCalls` makes the fake call tools. An array calls them until a tool
   result is the last message, then answers with `reply`. A function of the request decides on every call
   (empty = answer now), to script retries after an error or a model that never stops.
+- **Wire tool names** (`llm.wire.ts`, the one place that knows the rule): models and most providers
+  only accept function names matching `^[a-zA-Z0-9_-]{1,64}$`, so `hr.apply_leave` goes out as
+  `hr__apply_leave`. Both providers are wrapped by `withWireToolNames`: requests (tools, earlier
+  tool calls, tool results) are translated on the way in and `tool_call` chunks on the way out, so
+  the provider and the model only ever see wire names, and callers only registry names.
+  `wireNameProblem(name)` says why a registry name cannot be used (invalid, or not reversible).
+  `FakeProvider.calls` therefore shows wire names, and a rule's `toolCalls` use them too.
 - **Config**: `LLM_PROVIDER` (`ollama`|`fake`), `OLLAMA_URL`, `MODEL_SMALL`, `MODEL_BIG`,
   `LLM_TIMEOUT_MS`, `OLLAMA_EMBED_NUM_CTX`, `OLLAMA_NUM_CTX` and `LLM_MAX_OUTPUT_TOKENS` (sent as `options.num_ctx` /
   `num_predict` on every chat; without them Ollama silently truncates the front of long prompts).

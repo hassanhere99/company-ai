@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { LLMAbortedError } from './llm.errors.js';
+import { withWireToolNames } from './llm.wire.js';
 import type { ChatChunk, ChatRequest, LLMProvider, Msg, ToolCall } from './llm.types.js';
 
 /** A tool call a rule makes. The id is assigned by the fake. */
@@ -169,5 +170,7 @@ export function createFakeProvider(options: FakeProviderOptions = {}): FakeProvi
     return Promise.resolve(texts.map(hashedBagOfWords));
   }
 
-  return { calls, chat, embed };
+  // Like a real model, the fake sees and speaks wire tool names (`hr__apply_leave`): `calls` holds
+  // what it was given, and the `toolCalls` of a rule are what it says. Callers get registry names.
+  return withWireToolNames({ calls, chat, embed });
 }

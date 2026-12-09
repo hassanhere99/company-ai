@@ -149,14 +149,14 @@ const names = (events: SseEvent[]) => events.map((e) => e.event);
 /** Rules for a model that asks for the leave balance, then reads the tool result out loud. */
 const balanceRule: FakeRule = {
   when: 'leaves bachi',
-  toolCalls: [{ name: 'hr.get_leave_balance', arguments: {} }],
+  toolCalls: [{ name: 'hr__get_leave_balance', arguments: {} }],
   reply: (req) => `Aapki leaves: ${lastContent(req)}`,
 };
 
 /** Rules for a model that proposes applying leave, then reports what the tool said. */
 const applyRule: FakeRule = {
   when: 'leave apply karo',
-  toolCalls: [{ name: 'hr.apply_leave', arguments: leave }],
+  toolCalls: [{ name: 'hr__apply_leave', arguments: leave }],
   reply: (req) => `Result: ${lastContent(req)}`,
 };
 
@@ -188,8 +188,8 @@ describe('a read tool, end to end', () => {
     // Tools were offered, so the big model was used, with the tool result in the second request.
     expect(fake.calls.map((c) => c.model)).toEqual(['big-model', 'big-model']);
     expect(fake.calls[0]?.tools?.map((t) => t.name).sort()).toEqual([
-      'hr.apply_leave',
-      'hr.get_leave_balance',
+      'hr__apply_leave',
+      'hr__get_leave_balance',
     ]);
     expect(fake.calls[1]?.messages.map((m) => m.role)).toEqual([
       'system',
@@ -197,7 +197,7 @@ describe('a read tool, end to end', () => {
       'assistant',
       'tool',
     ]);
-    expect(fake.calls[1]?.messages[3]).toMatchObject({ toolName: 'hr.get_leave_balance' });
+    expect(fake.calls[1]?.messages[3]).toMatchObject({ toolName: 'hr__get_leave_balance' });
     // It acted as the caller.
     expect(hr.server.calls).toEqual([
       { tool: 'get_leave_balance', args: {}, email: 'dev.user@acme.test' },
@@ -417,8 +417,8 @@ describe('a write tool needs a human', () => {
         {
           when: 'balance aur apply',
           toolCalls: [
-            { name: 'hr.get_leave_balance', arguments: {} },
-            { name: 'hr.apply_leave', arguments: leave },
+            { name: 'hr__get_leave_balance', arguments: {} },
+            { name: 'hr__apply_leave', arguments: leave },
           ],
           reply: 'Ho gaya.',
         },
@@ -462,9 +462,9 @@ describe('the model gets tool problems back as results, and recovers', () => {
           toolCalls: (req) =>
             req.messages.at(-1)?.role === 'tool'
               ? lastContent(req).includes('Invalid arguments')
-                ? [{ name: 'hr.apply_leave', arguments: leave }] // fixed
+                ? [{ name: 'hr__apply_leave', arguments: leave }] // fixed
                 : []
-              : [{ name: 'hr.apply_leave', arguments: { ...leave, startDate: '25 Dec' } }], // wrong
+              : [{ name: 'hr__apply_leave', arguments: { ...leave, startDate: '25 Dec' } }], // wrong
           reply: 'unused',
         },
       ],
@@ -486,7 +486,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
     const seen = fake.calls[1]?.messages.at(-1);
     expect(seen).toMatchObject({ role: 'tool' });
     expect(seen?.content).toMatch(
-      /Invalid arguments for hr.apply_leave: startDate: must be a date written as YYYY-MM-DD/,
+      /Invalid arguments for hr__apply_leave: startDate: must be a date written as YYYY-MM-DD/,
     );
     expect(hr.server.calls).toEqual([]); // the bad call never reached the server
     expect(confirmationOf(events).argsSummary).toContain('startDate=2026-12-25');
@@ -506,7 +506,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
     const { appFor } = await setup({ fake, servers: [{ name: 'hr', server: hr.server }] });
     const events = await chatEvents(appFor().app, { message: 'balance' });
     expect(answerOf(events)).toMatch(
-      /There is no tool called "apply_leave"\. Available tools: .*hr\.apply_leave/,
+      /There is no tool called "apply_leave"\. Available tools: .*hr__apply_leave/,
     );
     expect(names(events).at(-1)).toBe('done');
   });
@@ -524,7 +524,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
       rules: [
         {
           when: 'salary',
-          toolCalls: [{ name: 'hr.get_salary', arguments: { employeeEmail: 'a@acme.test' } }],
+          toolCalls: [{ name: 'hr__get_salary', arguments: { employeeEmail: 'a@acme.test' } }],
           reply: (req) => `Tool said: ${lastContent(req)}`,
         },
       ],
@@ -541,7 +541,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
     expect(events.find((e) => e.event === 'tool_result')).toMatchObject({
       data: { isError: true, result: 'The tool took too long to answer.' },
     });
-    expect(answerOf(events)).toMatch(/Tool said: Tool hr\.get_salary timed out after 200 ms/);
+    expect(answerOf(events)).toMatch(/Tool said: Tool hr__get_salary timed out after 200 ms/);
     expect(names(events).at(-1)).toBe('done');
   });
 
@@ -553,7 +553,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
       rules: [
         {
           when: 'dump',
-          toolCalls: [{ name: 'hr.dump', arguments: {} }],
+          toolCalls: [{ name: 'hr__dump', arguments: {} }],
           reply: (req) => lastContent(req),
         },
       ],
@@ -577,7 +577,7 @@ describe('the model gets tool problems back as results, and recovers', () => {
       rules: [
         {
           when: 'loop',
-          toolCalls: () => [{ name: 'hr.get_leave_balance', arguments: {} }],
+          toolCalls: () => [{ name: 'hr__get_leave_balance', arguments: {} }],
           reply: 'never',
         },
       ],

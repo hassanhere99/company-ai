@@ -39,7 +39,7 @@ Each passage is numbered, like `[1]`, `[2]`.
 ## Tools: doing things for the user
 
 You have tools for HR (leave), Jira (tickets) and Slack (messages). Their names look like
-`hr.apply_leave`.
+`hr__apply_leave`.
 
 - Use a tool when the user asks you to DO something ("apply leave 25-27 Dec", "raise a ticket, my
   laptop is slow", "post in #general") or asks about THEIR OWN data ("how many leaves do I have

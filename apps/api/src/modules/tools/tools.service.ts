@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { McpServerConfig } from '../../core/config.js';
 import type { Logger } from '../../core/logger.js';
 import type { Redis } from '../../core/redis.js';
-import type { ToolDef } from '../llm/index.js';
+import { toWireToolName, wireNameProblem, type ToolDef } from '../llm/index.js';
 import { createMcpConnector, type McpConnector, type RemoteTool } from './tools.client.js';
 import { capOutput, summarize, summarizeArgs, textOf } from './tools.output.js';
 import { createPendingActions } from './tools.pending.js';
@@ -43,6 +43,14 @@ interface ServerState {
 }
 
 const IDEMPOTENCY_KEY_ARG = 'idempotencyKey';
+
+/** A tool the shared contracts have an argument schema for. (A type guard: no cast needed.) */
+function isKnownTool(name: string): name is keyof typeof MCP_TOOL_ARGS {
+  return Object.hasOwn(MCP_TOOL_ARGS, name);
+}
+
+/** How the model knows the tool, for text that is written to it. */
+const wire = (tool: RegisteredTool) => toWireToolName(tool.name);
 
 /** The tool as the model sees it: namespaced, with the idempotency key hidden. */
 function register(server: string, remote: RemoteTool): RegisteredTool {
@@ -84,13 +92,33 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
       logger.error({ actionId }, 'pending action failed its integrity check'),
   });
 
+  /**
+   * Keep the tools whose name can go to a model (see llm.wire.ts) and does not collide with one
+   * already kept; log and skip the others. One bad tool never hides its server's good ones.
+   */
+  function acceptTools(server: string, remote: RemoteTool[]): RegisteredTool[] {
+    const accepted = new Map<string, RegisteredTool>();
+    for (const r of remote) {
+      const tool = register(server, r);
+      const problem = wireNameProblem(tool.name);
+      if (problem) {
+        logger.warn({ server, tool: r.name, problem }, 'mcp tool rejected: unusable name');
+      } else if (accepted.has(toWireToolName(tool.name))) {
+        logger.warn({ server, tool: r.name }, 'mcp tool rejected: name collides with another tool');
+      } else {
+        accepted.set(toWireToolName(tool.name), tool);
+      }
+    }
+    return [...accepted.values()];
+  }
+
   /** One discovery attempt. Returns whether the server is up now. */
   async function discover(state: ServerState): Promise<boolean> {
     try {
       const remote = await connector.listTools(state.config, {
         signal: AbortSignal.timeout(discoveryTimeoutMs),
       });
-      state.tools = remote.map((t) => register(state.config.name, t));
+      state.tools = acceptTools(state.config.name, remote);
       state.ok = true;
       logger.info(
         { server: state.config.name, tools: state.tools.map((t) => t.name) },
@@ -163,20 +191,18 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
     prepare(call) {
       const tool = findTool(call.name);
       if (!tool) {
-        const names = allTools().map((t) => t.name);
+        const names = allTools().map((t) => toWireToolName(t.name));
         return {
           ready: false,
           outcome: outcome(
             'unknown_tool',
-            `There is no tool called "${call.name}". Available tools: ${names.join(', ') || '(none)'}.`,
+            `There is no tool called "${toWireToolName(call.name)}". Available tools: ${names.join(', ') || '(none)'}.`,
           ),
         };
       }
       // The same zod schema the server validates with, so a bad call is caught before any request.
-      const schema = (
-        MCP_TOOL_ARGS as Record<string, (typeof MCP_TOOL_ARGS)[keyof typeof MCP_TOOL_ARGS]>
-      )[tool.name];
-      if (!schema) return { ready: true, tool, args: call.arguments };
+      if (!isKnownTool(tool.name)) return { ready: true, tool, args: call.arguments };
+      const schema = MCP_TOOL_ARGS[tool.name];
       const parsed = schema.safeParse(call.arguments);
       if (!parsed.success) {
         const problems = parsed.error.issues
@@ -186,7 +212,7 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
           ready: false,
           outcome: outcome(
             'invalid_arguments',
-            `Invalid arguments for ${tool.name}: ${problems}. Call it again with corrected arguments, or ask the user for what is missing.`,
+            `Invalid arguments for ${wire(tool)}: ${problems}. Call it again with corrected arguments, or ask the user for what is missing.`,
           ),
         };
       }
@@ -195,7 +221,7 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
 
     async run(tool, args, ctx) {
       const server = servers.get(tool.server);
-      if (!server) return outcome('unavailable', `Tool ${tool.name} is not available right now.`);
+      if (!server) return outcome('unavailable', `Tool ${wire(tool)} is not available right now.`);
 
       const timeout = AbortSignal.timeout(deps.timeoutMs);
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
@@ -219,12 +245,12 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
               : '';
           return outcome(
             'timeout',
-            `Tool ${tool.name} timed out after ${deps.timeoutMs} ms.${note}`,
+            `Tool ${wire(tool)} timed out after ${deps.timeoutMs} ms.${note}`,
           );
         }
         // Raw error text (hosts, ports) stays in the log; the model gets a plain sentence.
         logger.error({ err, tool: tool.name }, 'tool call failed');
-        return outcome('unavailable', `Tool ${tool.name} is not available right now.`);
+        return outcome('unavailable', `Tool ${wire(tool)} is not available right now.`);
       }
     },
 

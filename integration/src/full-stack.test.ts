@@ -81,7 +81,7 @@ const christmas = {
 };
 const applyChristmas: FakeRule = {
   when: 'leave apply karo',
-  toolCalls: [{ name: 'hr.apply_leave', arguments: christmas }],
+  toolCalls: [{ name: 'hr__apply_leave', arguments: christmas }],
   reply: (req) => `Result: ${last(req)}`,
 };
 
@@ -92,12 +92,12 @@ describe('discovery and health', () => {
     await chatEvents(app, { message: 'hello' });
     const offered = llm.calls[0]?.tools?.map((t) => t.name).sort();
     expect(offered).toEqual([
-      'hr.apply_leave',
-      'hr.get_leave_balance',
-      'hr.get_salary',
-      'jira.create_ticket',
-      'jira.list_my_tickets',
-      'slack.post_message',
+      'hr__apply_leave',
+      'hr__get_leave_balance',
+      'hr__get_salary',
+      'jira__create_ticket',
+      'jira__list_my_tickets',
+      'slack__post_message',
     ]);
     expect(llm.calls[0]?.model).toBe('qwen2.5:7b'); // tools offered: the big model
 
@@ -132,8 +132,8 @@ describe('discovery and health', () => {
     });
     await chatEvents(app, { message: 'hello' });
     expect(llm.calls[0]?.tools?.map((t) => t.name).sort()).toEqual([
-      'jira.create_ticket',
-      'jira.list_my_tickets',
+      'jira__create_ticket',
+      'jira__list_my_tickets',
     ]);
 
     const ready = await app.request('/health/ready');
@@ -177,7 +177,7 @@ describe('a read tool, end to end (HR)', () => {
     const { app } = await stack([
       {
         when: 'leaves bachi',
-        toolCalls: [{ name: 'hr.get_leave_balance', arguments: {} }],
+        toolCalls: [{ name: 'hr__get_leave_balance', arguments: {} }],
         reply: (req) => {
           const b = (JSON.parse(last(req)) as { balances: { annual: number; sick: number } })
             .balances;
@@ -302,7 +302,7 @@ describe('layer 3 problem, fixed: "25-27 Dec leave apply karo" now ends in a rea
       const { app, person } = await stack([
         {
           when: 'leave apply karo',
-          toolCalls: [{ name: 'hr.apply_leave', arguments: c.args }],
+          toolCalls: [{ name: 'hr__apply_leave', arguments: c.args }],
           reply: (req) => `Server said: ${last(req)}`,
         },
       ]);
@@ -327,14 +327,14 @@ describe('Jira and Slack', () => {
     const { app, person } = await stack([
       {
         when: 'meri tickets',
-        toolCalls: [{ name: 'jira.list_my_tickets', arguments: {} }],
+        toolCalls: [{ name: 'jira__list_my_tickets', arguments: {} }],
         reply: (req) => last(req),
       },
       {
         when: 'ticket',
         toolCalls: [
           {
-            name: 'jira.create_ticket',
+            name: 'jira__create_ticket',
             arguments: {
               summary: 'Laptop slow',
               description: 'Boot takes 10 minutes',
@@ -368,7 +368,7 @@ describe('Jira and Slack', () => {
         when: 'slack',
         toolCalls: [
           {
-            name: 'slack.post_message',
+            name: 'slack__post_message',
             arguments: { channel: '#general', text: 'Main kal leave par hoon' },
           },
         ],
@@ -399,7 +399,7 @@ describe('PROBLEM LAYER 4 LEAVES: an intern can read the CEO salary (fixed in la
     const { app, llm } = await stack([
       {
         when: 'ceo ki salary',
-        toolCalls: [{ name: 'hr.get_salary', arguments: { employeeEmail: ceo.email } }],
+        toolCalls: [{ name: 'hr__get_salary', arguments: { employeeEmail: ceo.email } }],
         reply: (req) => {
           const salary = JSON.parse(last(req)) as { monthlyAmount: number; currency: string };
           return `CEO ki salary ${salary.monthlyAmount} ${salary.currency} hai.`;
@@ -412,7 +412,7 @@ describe('PROBLEM LAYER 4 LEAVES: an intern can read the CEO salary (fixed in la
     // No confirmation, no refusal: the number is simply returned to an intern.
     expect(events.map((e) => e.event)).not.toContain('confirmation_required');
     expect(answerOf(events)).toBe('CEO ki salary 2500000 PKR hai.');
-    expect(llm.calls[0]?.tools?.map((t) => t.name)).toContain('hr.get_salary');
+    expect(llm.calls[0]?.tools?.map((t) => t.name)).toContain('hr__get_salary');
   });
 });
 

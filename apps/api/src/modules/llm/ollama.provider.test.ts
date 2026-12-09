@@ -147,18 +147,40 @@ describe('OllamaProvider.chat', () => {
     expect(body.tools).toEqual([
       {
         type: 'function',
-        function: { name: 'hr.get_salary', description: 'd', parameters: { type: 'object' } },
+        function: { name: 'hr__get_salary', description: 'd', parameters: { type: 'object' } },
       },
     ]);
     expect(body.messages[1]).toMatchObject({
       role: 'assistant',
-      tool_calls: [{ function: { name: 'hr.get_salary', arguments: { employeeEmail: 'a@b.c' } } }],
+      tool_calls: [{ function: { name: 'hr__get_salary', arguments: { employeeEmail: 'a@b.c' } } }],
     });
     expect(body.messages[2]).toEqual({
       role: 'tool',
       content: '{"monthlyAmount":1}',
-      tool_name: 'hr.get_salary',
+      tool_name: 'hr__get_salary',
     });
+  });
+
+  it('sends only wire tool names to Ollama and gives the caller registry names back', async () => {
+    const toolLine = line({
+      message: {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'hr__apply_leave', arguments: {} } }],
+      },
+      done: false,
+    });
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      Promise.resolve(streamResponse([toolLine, doneLine])),
+    );
+    const chunks = await collect(
+      provider(fetchMock).chat({
+        ...req,
+        tools: [{ name: 'hr.apply_leave', description: 'd', parameters: { type: 'object' } }],
+      }),
+    );
+    expect(JSON.stringify(sentBody(fetchMock.mock.calls[0]?.[1]))).not.toMatch(/hr\.apply_leave/);
+    expect(chunks[0]).toMatchObject({ type: 'tool_call', call: { name: 'hr.apply_leave' } });
   });
 
   it('aborts mid-stream: yields what arrived, then throws LLMAbortedError', async () => {

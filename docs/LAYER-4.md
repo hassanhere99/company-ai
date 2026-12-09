@@ -82,6 +82,14 @@ The approval itself must be safe:
   on it: the same key again returns the first result and writes nothing. That covers retries, a
   network timeout where nobody knows if the write happened, and any double delivery.
 
+## Tool names on the wire
+
+Registry names read `hr.apply_leave` (good in logs). But the OpenAI-style tool format, which Ollama
+models are trained on and most providers enforce, only allows `^[a-zA-Z0-9_-]{1,64}$`. So the `llm`
+module translates at its boundary, in one file (`llm.wire.ts`): `hr.apply_leave` becomes
+`hr__apply_leave` going out and is mapped back coming in. Discovery rejects tools whose name cannot
+make that round trip.
+
 ## Model choice
 
 Turns with tools use `MODEL_BIG` (qwen2.5:7b): a 1.5B model often picks the wrong tool or invents

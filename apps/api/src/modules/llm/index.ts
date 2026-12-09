@@ -24,3 +24,4 @@ export type {
   ToolDef,
   Usage,
 } from './llm.types.js';
+export { fromWireToolName, toWireToolName, WIRE_TOOL_NAME, wireNameProblem } from './llm.wire.js';

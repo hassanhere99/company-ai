@@ -133,7 +133,8 @@ describe('FakeProvider', () => {
   });
 
   describe('scripted tool calls', () => {
-    const call = { name: 'hr.get_leave_balance', arguments: {} };
+    // A model speaks wire names; the provider hands the caller the registry name.
+    const call = { name: 'hr__get_leave_balance', arguments: {} };
     const toolResult = {
       role: 'tool' as const,
       content: '{"annual":3}',
@@ -152,7 +153,10 @@ describe('FakeProvider', () => {
       });
       const first = await collect(fake.chat({ model: 'm', messages: [user('meri leaves?')] }));
       expect(first).toEqual([
-        { type: 'tool_call', call: { id: 'call_fake_1', ...call } },
+        {
+          type: 'tool_call',
+          call: { id: 'call_fake_1', name: 'hr.get_leave_balance', arguments: {} },
+        },
         { type: 'done', usage: expect.anything() as unknown },
       ]);
 
@@ -162,6 +166,29 @@ describe('FakeProvider', () => {
       expect(second.flatMap((c) => (c.type === 'text' ? [c.delta] : [])).join('')).toBe(
         'You have {"annual":3}',
       );
+    });
+
+    it('only ever sees wire names: tools, earlier tool calls and tool results are translated', async () => {
+      const fake = createFakeProvider();
+      await collect(
+        fake.chat({
+          model: 'm',
+          tools: [{ name: 'hr.apply_leave', description: 'd', parameters: {} }],
+          messages: [
+            user('x'),
+            {
+              role: 'assistant',
+              content: '',
+              toolCalls: [{ id: 'c1', name: 'hr.apply_leave', arguments: {} }],
+            },
+            { role: 'tool', content: '{}', toolCallId: 'c1', toolName: 'hr.apply_leave' },
+          ],
+        }),
+      );
+      const seen = fake.calls[0];
+      expect(seen?.tools?.map((t) => t.name)).toEqual(['hr__apply_leave']);
+      expect(seen?.messages[1]?.toolCalls?.[0]?.name).toBe('hr__apply_leave');
+      expect(seen?.messages[2]?.toolName).toBe('hr__apply_leave');
     });
 
     it('lets a function decide on every call, e.g. to retry after an error or never stop', async () => {

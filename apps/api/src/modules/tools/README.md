@@ -18,6 +18,10 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
     `unavailable`). Raw error text (hosts, ports) is logged, never returned.
   - `status()`: per-server `{ name, ok, toolCount }`, for `/health/ready`.
   - `pending`: `create(...)` and `consume(actionId, userId)`.
+- **Names**: registry names are `<server>.<tool>`; models see `<server>__<tool>` (translated by
+  `llm`, see its README). Discovery skips, with a warning, any tool whose wire name is invalid
+  (`^[a-zA-Z0-9_-]{1,64}$`), not reversible, or equal to one already kept. Text written to the model
+  (errors, "no such tool") uses the wire name.
 - **Read or write**: a tool is `read` only if its server says `readOnlyHint: true`. Anything else,
   including a tool with no annotations, is `write` (fail safe).
 - **Pending actions** (`tools.pending.ts`): stored in Redis for `TOOL_CONFIRM_TTL_SECONDS` (300),
