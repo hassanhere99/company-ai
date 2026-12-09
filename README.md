@@ -9,7 +9,8 @@ CI needs no API key and no GPU.
 
 - Plan and spec: [docs/PLAN.md](docs/PLAN.md)
 - Conventions for people and agents: [AGENTS.md](AGENTS.md)
-- Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation; more land with each PR)
+- Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation), [docs/LAYER-1.md](docs/LAYER-1.md)
+  (the API call); more land with each PR
 
 ## Quickstart (laptop, no GPU)
 
@@ -19,9 +20,10 @@ Needs Node 22, pnpm 10 and Docker.
 pnpm install
 cp .env.example .env
 docker compose -f infra/docker-compose.yml up -d    # postgres, redis, ollama, jaeger
-pnpm db:migrate                                     # creates the vector extension
+pnpm db:migrate                                     # vector extension + chat tables
 pnpm dev                                            # API on http://localhost:3000
 curl localhost:3000/health/ready                    # {"status":"ok", ...}
+open http://localhost:3000                          # the chat page (layer 1)
 ```
 
 Models are only needed from layer 1 onward. Without a GPU, the 1.5b model is comfortable and the 7b

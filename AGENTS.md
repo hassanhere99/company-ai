@@ -35,6 +35,7 @@ apps/api/src/app.ts       composition root: the ONLY place modules are built and
 apps/api/src/core/        shared kernel: config, db, redis, logger, errors, http. No business logic.
 apps/api/src/modules/     one folder per feature
 apps/api/drizzle/         all migrations (central by design)
+apps/web/                 one static chat page (no build step), served at / when WEB_DIR is set
 apps/api/test/            vitest global setup (migrates the test DB)
 packages/contracts/       types/schemas that cross an app boundary. No logic.
 infra/                    docker-compose and seed data
@@ -43,9 +44,13 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 
 ## Module map
 
-| Module   | Purpose                                                                                          | Tables |
-| -------- | ------------------------------------------------------------------------------------------------ | ------ |
-| `health` | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape. | none   |
+| Module          | Purpose                                                                                          | Tables                      |
+| --------------- | ------------------------------------------------------------------------------------------------ | --------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape. | none                        |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.      | none                        |
+| `conversations` | Conversations and their messages; create, append, load history; per-user ownership.              | `conversations`, `messages` |
+| `identity`      | Who is calling. Placeholder (`DEV_USER_ID`) until layer 5; use `getCurrentUser(c)`.              | none                        |
+| `chat`          | `POST /chat`: validate, persist, stream the model's answer as SSE, abort on disconnect.          | none                        |
 
 Update this table whenever you add a module.
 
@@ -86,6 +91,7 @@ Files appear only when needed. Look at `modules/health` for a working example.
 - Relative imports end in `.js` (ESM + bundler resolution).
 - No `any` without a comment explaining why. No `TODO` for core behaviour.
 - Tests hit real Postgres/Redis; the LLM is always `FakeProvider` (from phase 1).
+- Never send raw error text to a client. Map it to a fixed message; log the real one.
 
 ## How to add a module
 
