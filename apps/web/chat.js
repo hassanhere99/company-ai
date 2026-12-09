@@ -44,35 +44,84 @@ async function* readEvents(response) {
   }
 }
 
-async function ask(message) {
-  addMessage('user', message);
-  const reply = addMessage('assistant', '');
-  const res = await fetch('/chat', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ message, conversationId }),
-  });
+// Tool activity ("Calling hr.get_leave_balance ...") is shown as small grey lines under the answer.
+function addToolLine(text, isError) {
+  const el = addMessage(isError ? 'tool error' : 'tool', text);
+  return el;
+}
+
+// A write action waits for a human. Show what will be done and let them approve or reject it.
+// Answering opens a new stream (POST /chat/confirm) that carries on with the same conversation.
+function addConfirmation(data) {
+  const card = document.createElement('div');
+  card.className = 'msg confirm';
+  const text = document.createElement('div');
+  text.textContent = `Approve ${data.tool}?\n${data.argsSummary}`;
+  const approve = document.createElement('button');
+  approve.textContent = 'Approve';
+  const reject = document.createElement('button');
+  reject.textContent = 'Reject';
+  const answer = async (approved) => {
+    approve.disabled = reject.disabled = true;
+    text.textContent += approved ? '\n(approved)' : '\n(rejected)';
+    const res = await fetch('/chat/confirm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ actionId: data.actionId, approve: approved }),
+    });
+    await showStream(res);
+  };
+  approve.addEventListener('click', () => void answer(true).catch(showFailure));
+  reject.addEventListener('click', () => void answer(false).catch(showFailure));
+  card.append(text, approve, reject);
+  log.appendChild(card);
+  log.scrollTop = log.scrollHeight;
+}
+
+function showFailure() {
+  addMessage('error', 'Could not reach the server.');
+}
+
+// Show one response stream: tokens, sources, tool activity, or a confirmation card.
+async function showStream(res) {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    reply.className = 'msg error';
-    reply.textContent = body.error?.message ?? `Request failed (${res.status})`;
+    addMessage('error', body.error?.message ?? `Request failed (${res.status})`);
     return;
   }
   conversationId = res.headers.get('x-conversation-id') ?? conversationId;
+  let reply = null; // created on the first token, so tool lines come before the answer text
   const sources = addMessage('sources', '');
   for await (const { event, data } of readEvents(res)) {
     if (event === 'token') {
+      reply ??= addMessage('assistant', '');
       reply.textContent += data.text;
       log.scrollTop = log.scrollHeight;
     } else if (event === 'citation') {
       // Sources arrive before the first token. The answer refers to them as [n].
       sources.textContent += `${sources.textContent ? '\n' : ''}[${data.n}] ${data.headingPath} (${data.score.toFixed(2)})`;
+    } else if (event === 'tool_call') {
+      reply = null; // text after the tool runs goes in a new bubble
+      addToolLine(`Calling ${data.name}(${JSON.stringify(data.arguments)})`, false);
+    } else if (event === 'tool_result') {
+      addToolLine(`${data.name}: ${data.result}`, data.isError);
+    } else if (event === 'confirmation_required') {
+      addConfirmation(data);
     } else if (event === 'error') {
-      reply.className = 'msg error';
-      reply.textContent += `\n[${data.message}]`;
+      addMessage('error', data.message);
     }
   }
   if (!sources.textContent) sources.remove();
+}
+
+async function ask(message) {
+  addMessage('user', message);
+  const res = await fetch('/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message, conversationId }),
+  });
+  await showStream(res);
 }
 
 form.addEventListener('submit', async (e) => {
@@ -84,7 +133,7 @@ form.addEventListener('submit', async (e) => {
   try {
     await ask(message);
   } catch {
-    addMessage('error', 'Could not reach the server.');
+    showFailure();
   } finally {
     send.disabled = false;
     input.focus();
