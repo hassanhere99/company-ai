@@ -8,6 +8,13 @@
       "when": 1796854950093,
       "tag": "0000_enable-pgvector",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796855437654,
+      "tag": "0001_conversations-and-messages",
+      "breakpoints": true
     }
   ]
 }
