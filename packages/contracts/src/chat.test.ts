@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChatRequestSchema, SseEventSchema } from './index.js';
+import { ChatRequestSchema, ConfirmRequestSchema, SseEventSchema } from './index.js';
 
 describe('ChatRequestSchema', () => {
   it('accepts a message with and without a conversation id', () => {
@@ -45,6 +45,15 @@ describe('SseEventSchema', () => {
       },
     },
     { event: 'error', data: { code: 'llm_unavailable', message: 'try later' } },
+    {
+      event: 'confirmation_required',
+      data: {
+        actionId: uuid,
+        tool: 'hr.apply_leave',
+        argsSummary: 'startDate=2026-12-25',
+        expiresAt: '2026-12-10T09:35:00.000Z',
+      },
+    },
   ];
 
   it.each(samples)('accepts a $event event', (sample) => {
@@ -54,5 +63,14 @@ describe('SseEventSchema', () => {
   it('rejects unknown events and malformed payloads', () => {
     expect(SseEventSchema.safeParse({ event: 'ping', data: {} }).success).toBe(false);
     expect(SseEventSchema.safeParse({ event: 'token', data: {} }).success).toBe(false);
+  });
+});
+
+describe('ConfirmRequestSchema', () => {
+  it('needs a uuid action id and a boolean decision', () => {
+    const id = '0b5a3c64-8c38-4a53-9d0e-0f2f6b1d2a11';
+    expect(ConfirmRequestSchema.safeParse({ actionId: id, approve: true }).success).toBe(true);
+    expect(ConfirmRequestSchema.safeParse({ actionId: id, approve: 'yes' }).success).toBe(false);
+    expect(ConfirmRequestSchema.safeParse({ actionId: 'x', approve: true }).success).toBe(false);
   });
 });
