@@ -120,7 +120,7 @@ Edit a document and run the ingest again: only that file is re-embedded. Set
 ## What RAG does NOT solve
 
 - **It cannot act.** "25-27 Dec leave apply karo" gets an explanation of the process and an honest
-  "I can't do that for you". Nothing is applied. See `chat.rag.test.ts`, "known limit of layer 3".
+  "I can't do that for you". Nothing is applied. (`chat.rag.test.ts` keeps the no-tools case.)
   Layer 4 adds tools.
 - **Stale documents.** The assistant is only as current as the last ingest. Nothing re-ingests
   automatically, and old answers keep the chunk ids they used (no foreign key, so edits do not

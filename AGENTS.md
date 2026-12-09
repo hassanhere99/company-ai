@@ -6,19 +6,20 @@ The spec is `docs/PLAN.md`; the "why" of the structure is in `docs/LAYER-0.md`.
 ## Stack
 
 Node 22, TypeScript strict (+ `noUncheckedIndexedAccess`), pnpm workspaces, Hono, Drizzle +
-Postgres 16/pgvector, Redis 7, zod, pino, Vitest. Local models via Ollama; tests use fakes.
+Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamable HTTP). Local models via Ollama; tests use fakes.
 
 ## Commands
 
 | Command                                            | What it does                                                              |
 | -------------------------------------------------- | ------------------------------------------------------------------------- |
 | `pnpm install`                                     | install everything                                                        |
-| `pnpm dev`                                         | API with reload on :3000 (reads `.env`)                                   |
+| `pnpm dev`                                         | API (:3000) and the three MCP servers (:3101-3103) with reload (`.env`)   |
 | `pnpm build`                                       | bundle the API to `apps/api/dist`                                         |
 | `pnpm lint`                                        | ESLint + Prettier check                                                   |
 | `pnpm format`                                      | Prettier write                                                            |
 | `pnpm typecheck`                                   | `tsc --noEmit` in every package                                           |
 | `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run)  |
+| `pnpm --filter @company-ai/mcp-hr db:generate`     | generate a migration for one MCP server (`mcp-jira`, `mcp-slack` too)     |
 | `pnpm depcheck`                                    | dependency-cruiser architecture rules                                     |
 | `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                             |
 | `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                        |
@@ -37,26 +38,45 @@ apps/api/src/app.ts       composition root: the ONLY place modules are built and
 apps/api/src/core/        shared kernel: config, db, redis, logger, errors, http. No business logic.
 apps/api/src/modules/     one folder per feature
 apps/api/drizzle/         all migrations (central by design)
+apps/mcp-hr/              HR MCP server: tools get_leave_balance, apply_leave, get_salary; schema `hr`
+apps/mcp-jira/            Jira MCP server: create_ticket, list_my_tickets; schema `jira`
+apps/mcp-slack/           Slack MCP server: post_message; schema `slack`
+                          (each MCP app has the same shape as the API: core/, modules/, app.ts,
+                          main.ts, its own drizzle/ and README.md; it migrates itself at startup)
 apps/web/                 one static chat page (no build step), served at / when WEB_DIR is set
 apps/api/test/            vitest global setup (migrates the test DB)
-packages/contracts/       types/schemas that cross an app boundary. No logic.
+packages/contracts/       types/schemas that cross an app boundary (SSE events, MCP tool schemas). No logic.
+packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, service token, db, migrations
+integration/              black-box tests: the real API against the real MCP servers (the only place
+                          that may import several apps)
 infra/                    docker-compose, `docs/` (the fake Acme policy documents that get ingested)
 docs/                     PLAN.md, LAYER-N.md, adr/
 ```
 
 ## Module map
 
-| Module          | Purpose                                                                                                             | Tables                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape.                    | none                        |
-| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                         | none                        |
-| `conversations` | Conversations and their messages (prompt version/hash and context chunk ids on answers); per-user ownership.        | `conversations`, `messages` |
-| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.   | none                        |
-| `identity`      | Who is calling (id, name, roles). Placeholder (`DEV_USER_*`) until layer 5; use `getCurrentUser(c)`.                | none                        |
-| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score. | `documents`, `chunks`       |
-| `chat`          | `POST /chat`: validate, persist, retrieve context, fit it and history to the token budget, stream citations + SSE.  | none                        |
+| Module          | Purpose                                                                                                                            | Tables                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB, Redis, MCP servers as optional/degraded). Module shape example.            | none                        |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                        | none                        |
+| `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.             | `conversations`, `messages` |
+| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                  | none                        |
+| `identity`      | Who is calling (id, name, roles). Placeholder (`DEV_USER_*`) until layer 5; use `getCurrentUser(c)`.                               | none                        |
+| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
+| `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
+| `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                     | none                        |
 
-Update this table whenever you add a module.
+The MCP servers have their own modules (tables live in the server's Postgres schema):
+
+| Server      | Module      | Purpose                                                                         | Tables                                   |
+| ----------- | ----------- | ------------------------------------------------------------------------------- | ---------------------------------------- |
+| `mcp-hr`    | `employees` | Who works at Acme (the key other HR modules use).                               | `hr.employees`                           |
+| `mcp-hr`    | `leave`     | Balances and requests; `get_leave_balance`, `apply_leave` (rules + idempotent). | `hr.leave_balances`, `hr.leave_requests` |
+| `mcp-hr`    | `salary`    | `get_salary`. No authorization yet (layer 5).                                   | `hr.salaries`                            |
+| `mcp-jira`  | `tickets`   | `create_ticket` (idempotent), `list_my_tickets`.                                | `jira.tickets`                           |
+| `mcp-slack` | `messages`  | `post_message` (idempotent). No real Slack: a row.                              | `slack.messages`                         |
+
+Update these tables whenever you add a module.
 
 ## Module shape
 
@@ -100,6 +120,14 @@ Files appear only when needed. Look at `modules/health` for a working example.
 - Embedding models need their own task prefixes and are not interchangeable: keep them in config
   next to the model name, and re-ingest after changing the model (retrieval refuses until you do).
 - Never send raw error text to a client. Map it to a fixed message; log the real one.
+- Tools: a tool is `read` only if its server says `readOnlyHint: true`; everything else is `write` and
+  needs a human's approval (`POST /chat/confirm`). Write tools take an `idempotencyKey` and have a
+  unique constraint on it. Tool arguments are zod schemas in `packages/contracts`, used by the server
+  and the API. Business rules live in the MCP server's service, not only in the schema.
+- Tool problems (bad arguments, errors, timeouts) go back to the model as tool results; tool output
+  is capped before the model sees it, and the client only gets a summary of it.
+- MCP caller identity is an INSECURE placeholder in layer 4 (service token + `X-User-Email`).
+  Layer 5 replaces it. Do not build on it.
 
 ## How to add a module
 

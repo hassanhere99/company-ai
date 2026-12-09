@@ -11,7 +11,8 @@ CI needs no API key and no GPU.
 - Conventions for people and agents: [AGENTS.md](AGENTS.md)
 - Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation), [docs/LAYER-1.md](docs/LAYER-1.md)
   (the API call), [docs/LAYER-2.md](docs/LAYER-2.md) (system prompt),
-  [docs/LAYER-3.md](docs/LAYER-3.md) (RAG); more land with each PR
+  [docs/LAYER-3.md](docs/LAYER-3.md) (RAG), [docs/LAYER-4.md](docs/LAYER-4.md) (MCP tools); more land
+  with each PR
 
 ## Quickstart (laptop, no GPU)
 
@@ -22,7 +23,7 @@ pnpm install
 cp .env.example .env
 docker compose -f infra/docker-compose.yml up -d    # postgres, redis, ollama, jaeger
 pnpm db:migrate                                     # vector extension + chat tables
-pnpm dev                                            # API on http://localhost:3000
+pnpm dev                                            # API on :3000 and the MCP servers on :3101-3103
 curl localhost:3000/health/ready                    # {"status":"ok", ...}
 open http://localhost:3000                          # the chat page (layer 1)
 ```
