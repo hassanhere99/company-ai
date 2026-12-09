@@ -1,0 +1,27 @@
+# mcp-hr
+
+The HR system as an MCP server (Streamable HTTP, `POST /mcp`). Same shape and rules as `apps/api`:
+`core/` (config), `modules/` (one folder per feature, imports only through `index.ts`), `app.ts`
+(the only wiring), `main.ts` (process entry). Its tables live in the Postgres schema **`hr`** with
+their own `drizzle/` migrations and history table (`hr.__drizzle_migrations`).
+
+| Tool                | Kind  | What it does                                                         |
+| ------------------- | ----- | -------------------------------------------------------------------- |
+| `get_leave_balance` | read  | Remaining days per leave type for the caller (`X-User-Email`).       |
+| `apply_leave`       | write | `{startDate, endDate, type, reason, idempotencyKey}` for the caller. |
+| `get_salary`        | read  | `{employeeEmail}`: the monthly salary of anyone. **No authz yet.**   |
+
+- **Rules live in the service**, not only in the schema: end before start, dates in the past, no
+  working days, casual over 2 days, and a request beyond the balance are all rejected. The
+  balance check is one conditional `UPDATE` in the same transaction as the insert, so concurrent
+  requests cannot overdraw it.
+- **Idempotent writes**: `unique(employee_email, idempotency_key)`. The same key again returns the
+  first result (`replayed: true`) and writes nothing; the same key with other arguments is refused.
+- **Caller identity is an INSECURE placeholder**: `Authorization: Bearer $MCP_SERVICE_TOKEN` (401
+  without it) plus a claimed `X-User-Email`. Layer 5 replaces it with the user's verified token.
+- **Config** (`core/config.ts`): `DATABASE_URL`, `MCP_SERVICE_TOKEN` (16+ chars), `MCP_HR_PORT`
+  (3101), `SEED_DEMO_DATA` (on outside production; six people, including the CEO and the intern
+  `dev.user@acme.test`; people who already exist are left alone).
+- **Run**: `pnpm dev` starts it with the API. It runs its own migrations at startup.
+  Change a schema: `pnpm --filter @company-ai/mcp-hr db:generate`.
+- **Test**: `pnpm test apps/mcp-hr` (real Postgres; the real MCP client over real HTTP).

@@ -82,6 +82,34 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
 
+  apps/mcp-hr:
+    dependencies:
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@company-ai/mcp-kit':
+        specifier: workspace:*
+        version: link:../../packages/mcp-kit
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(postgres@4.3.0)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      drizzle-kit:
+        specifier: ^0.31.11
+        version: 0.31.11
+      pino-pretty:
+        specifier: ^13.2.0
+        version: 13.2.0
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+
   packages/contracts:
     dependencies:
       zod:
