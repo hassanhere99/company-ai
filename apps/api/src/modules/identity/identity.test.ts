@@ -8,10 +8,16 @@ const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
 describe('identity placeholder', () => {
   it('makes the configured dev user available through getCurrentUser', async () => {
     const app = createHttpApp(logger);
-    app.use(createIdentityMiddleware({ devUserId: 'alice', devUserName: 'Alice Khan' }));
+    app.use(
+      createIdentityMiddleware({
+        devUserId: 'alice',
+        devUserName: 'Alice Khan',
+        devUserRoles: ['employee'],
+      }),
+    );
     app.get('/me', (c) => c.json(getCurrentUser(c)));
     const res = await app.request('/me');
-    expect(await res.json()).toEqual({ id: 'alice', name: 'Alice Khan' });
+    expect(await res.json()).toEqual({ id: 'alice', name: 'Alice Khan', roles: ['employee'] });
   });
 
   it('answers 401 when the middleware did not run', async () => {

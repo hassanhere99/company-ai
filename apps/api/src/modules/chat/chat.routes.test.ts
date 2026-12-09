@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ApiErrorSchema, SseEventSchema, type SseEvent } from '@company-ai/contracts';
+import { ApiErrorSchema } from '@company-ai/contracts';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL } from '../../../test/test-env.js';
@@ -21,8 +21,11 @@ import {
   type ChatRequest,
   type LLMProvider,
 } from '../llm/index.js';
+import { estimateTokens } from '../../core/tokens.js';
+import { formatContextBlock } from '../rag/index.js';
 import { createPromptsService, type PromptsService } from '../prompts/index.js';
 import { createChatRoutes, createChatService } from './index.js';
+import { answerOf, chatEvents, doneOf, parseSse, post } from './chat.testkit.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
 const conversations = createConversationsService({ db });
@@ -39,7 +42,14 @@ interface BuildOptions {
 
 function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) {
   const app = createHttpApp(logger);
-  app.use('/chat/*', createIdentityMiddleware({ devUserId: userId, devUserName: 'Sara Khan' }));
+  app.use(
+    '/chat/*',
+    createIdentityMiddleware({
+      devUserId: userId,
+      devUserName: 'Sara Khan',
+      devUserRoles: ['employee'],
+    }),
+  );
   app.route(
     '/chat',
     createChatRoutes(
@@ -48,6 +58,7 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
         conversations,
         model: 'test-model',
         prompts: options.prompts ?? realPrompts,
+        rag: { retrieve: () => Promise.resolve([]) }, // retrieval has its own tests in chat.rag.test.ts
         persona: { company: 'Acme', assistantName: 'Acme Assistant' },
         contextBudgetTokens: options.contextBudgetTokens ?? 6000,
         now: () => new Date('2026-12-10T09:30:00Z'),
@@ -57,53 +68,22 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
   return app;
 }
 
+/** The user's own words, without the context block that chat puts in front of the question. */
+const questionOf = (content: string) =>
+  content.replace(/<context>[\s\S]*?<\/context>\n\nQuestion: /, '');
+
 /** What the model was sent, minus the system message (which has its own tests). */
 const withoutSystem = (call: ChatRequest | undefined) =>
-  (call?.messages ?? []).filter((m) => m.role !== 'system').map((m) => [m.role, m.content]);
+  (call?.messages ?? [])
+    .filter((m) => m.role !== 'system')
+    .map((m) => [m.role, questionOf(m.content)]);
 
 const newUser = () => `user-${randomUUID()}`;
-
-function post(app: ReturnType<typeof buildApp>, body: unknown) {
-  return app.request('/chat', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
-/** Parse an SSE body into typed events, validating each against the contract. */
-function parseSse(raw: string): SseEvent[] {
-  return raw
-    .split('\n\n')
-    .filter((block) => block.trim())
-    .map((block) => {
-      const event = /^event: (.*)$/m.exec(block)?.[1];
-      const data = block
-        .split('\n')
-        .filter((l) => l.startsWith('data: '))
-        .map((l) => l.slice(6))
-        .join('\n');
-      return SseEventSchema.parse({ event, data: JSON.parse(data) as unknown });
-    });
-}
-
-async function chatEvents(app: ReturnType<typeof buildApp>, body: unknown) {
-  const res = await post(app, body);
-  expect(res.status).toBe(200);
-  expect(res.headers.get('content-type')).toContain('text/event-stream');
-  return parseSse(await res.text());
-}
 
 function conversationIdOf(res: Response): string {
   const id = res.headers.get('x-conversation-id');
   if (!id) throw new Error('response has no x-conversation-id header');
   return id;
-}
-
-function doneOf(events: SseEvent[]) {
-  const done = events.find((e) => e.event === 'done');
-  if (done?.event !== 'done') throw new Error('no done event');
-  return done.data;
 }
 
 const fakeWith = (...rules: FakeRule[]): FakeProvider => createFakeProvider({ rules });
@@ -125,8 +105,8 @@ describe('POST /chat: happy path', () => {
 
     const events = await chatEvents(app, { message: 'how much leave do I get?' });
 
-    const tokens = events.filter((e) => e.event === 'token').map((e) => e.data.text);
-    expect(tokens.join('')).toBe('You get twenty days');
+    const tokens = events.filter((e) => e.event === 'token');
+    expect(answerOf(events)).toBe('You get twenty days');
     expect(tokens.length).toBeGreaterThan(1); // really streamed, not one blob
     expect(events.at(-1)?.event).toBe('done');
     expect(events.filter((e) => e.event === 'done')).toHaveLength(1);
@@ -384,12 +364,10 @@ describe('layer 2: the model is told who it is', () => {
     expect(sent.map((m) => m.role)).toEqual(['system', 'user']); // system first, then the question
     expect(sent[0]?.content).toContain('Acme');
     expect(sent[0]?.content).toContain('Acme Assistant');
-    expect(sent[1]).toEqual({ role: 'user', content: 'Tum kaun ho?' });
+    expect(sent[1]?.role).toBe('user');
+    expect(questionOf(sent[1]?.content ?? '')).toBe('Tum kaun ho?');
 
-    const answer = events
-      .filter((e) => e.event === 'token')
-      .map((e) => e.data.text)
-      .join('');
+    const answer = answerOf(events);
     expect(answer).toMatch(/Acme/);
     expect(answer).not.toMatch(/language model/);
   });
@@ -481,8 +459,9 @@ describe('layer 2: context budget', () => {
         today: '2026-12-10',
       }).text.length / 4,
     );
-    // Room for the system prompt, the new message and roughly one old message.
-    const app = buildApp(fake, user, { contextBudgetTokens: systemTokens + 130 });
+    // Room for the system prompt, the new message with its (empty) context block, and about one old message.
+    const blockTokens = estimateTokens(`${formatContextBlock([])}\n\nQuestion: `);
+    const app = buildApp(fake, user, { contextBudgetTokens: systemTokens + blockTokens + 130 });
     await chatEvents(app, { message: 'newest question', conversationId: conv.id });
 
     const sent = withoutSystem(fake.calls[0]);
@@ -502,34 +481,5 @@ describe('layer 2: context budget', () => {
     });
     expect(events.at(-1)?.event).toBe('done');
     expect(fake.calls[0]?.messages.map((m) => m.role)).toEqual(['system', 'user']);
-  });
-});
-
-describe('known limit of layer 2: a prompt alone does not stop hallucination (fixed by layer 3, RAG)', () => {
-  it('"Hamari leave policy kya hai?" still gets an invented policy', async () => {
-    // THE PROBLEM LAYER 3 FIXES. The system prompt says "never invent company policy" and the
-    // model is given it, but nothing in the request contains the real policy. A model cannot
-    // follow "say you don't know" reliably when it has no way to tell what it does and does not
-    // know, so it fills the gap with a confident, plausible answer. The fake is scripted to do
-    // exactly that, like a small real model often does. The point of the test is the cause:
-    // the instruction is present, the facts are not.
-    const fake = fakeWith({
-      when: 'leave policy',
-      reply: 'Hamari policy mein 30 paid leaves aur unlimited sick leave milti hain.',
-    });
-    const events = await chatEvents(buildApp(fake, newUser()), {
-      message: 'Hamari leave policy kya hai?',
-    });
-
-    const answer = events
-      .filter((e) => e.event === 'token')
-      .map((e) => e.data.text)
-      .join('');
-    expect(answer).toMatch(/30 paid leaves/); // hallucinated, and stated with confidence
-
-    const system = fake.calls[0]?.messages.find((m) => m.role === 'system')?.content ?? '';
-    expect(system).toMatch(/do NOT guess/i); // the instruction was there...
-    expect(JSON.stringify(fake.calls[0]?.messages)).not.toMatch(/\bpaid leaves?\b/i); // ...the facts were not
-    // Layer 3 retrieves the real policy text and passes it in; flip these assertions there.
   });
 });

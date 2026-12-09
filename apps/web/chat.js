@@ -59,15 +59,20 @@ async function ask(message) {
     return;
   }
   conversationId = res.headers.get('x-conversation-id') ?? conversationId;
+  const sources = addMessage('sources', '');
   for await (const { event, data } of readEvents(res)) {
     if (event === 'token') {
       reply.textContent += data.text;
       log.scrollTop = log.scrollHeight;
+    } else if (event === 'citation') {
+      // Sources arrive before the first token. The answer refers to them as [n].
+      sources.textContent += `${sources.textContent ? '\n' : ''}[${data.n}] ${data.headingPath} (${data.score.toFixed(2)})`;
     } else if (event === 'error') {
       reply.className = 'msg error';
       reply.textContent += `\n[${data.message}]`;
     }
   }
+  if (!sources.textContent) sources.remove();
 }
 
 form.addEventListener('submit', async (e) => {

@@ -49,6 +49,7 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
       const turn = await service.start({
         userId: user.id,
         userName: user.name,
+        roles: user.roles,
         request: parsed.data,
         signal,
         logger,

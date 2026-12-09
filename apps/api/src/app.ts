@@ -58,6 +58,7 @@ export function createApp(config: Config, logger: Logger) {
 
   const conversations = createConversationsService({ db });
   const llm = createLlmProvider(config);
+  const rag = createRag(db, llm, config);
   // Reads and validates the template now: a missing or broken file stops startup.
   const prompts = createPromptsService({
     dir: resolve(config.PROMPTS_DIR),
@@ -68,6 +69,7 @@ export function createApp(config: Config, logger: Logger) {
     conversations,
     model: config.MODEL_SMALL,
     prompts,
+    rag,
     persona: { company: config.COMPANY_NAME, assistantName: config.ASSISTANT_NAME },
     contextBudgetTokens: config.CONTEXT_BUDGET_TOKENS,
   });
@@ -76,7 +78,11 @@ export function createApp(config: Config, logger: Logger) {
   app.route('/health', createHealthRoutes(health));
   app.use(
     '/chat/*',
-    createIdentityMiddleware({ devUserId: config.DEV_USER_ID, devUserName: config.DEV_USER_NAME }),
+    createIdentityMiddleware({
+      devUserId: config.DEV_USER_ID,
+      devUserName: config.DEV_USER_NAME,
+      devUserRoles: config.DEV_USER_ROLES,
+    }),
   );
   app.route('/chat', createChatRoutes(chat));
   // Last, so it can never shadow an API route. Serves apps/web (index.html at /).

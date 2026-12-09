@@ -1,12 +1,6 @@
+import { estimateTokens } from '../../core/tokens.js';
 import type { Msg } from '../llm/index.js';
-
-/**
- * A rough guess, not a count: about 4 characters per token for English and Roman Urdu text.
- * Real tokenizers differ by model (Urdu script costs more), so keep a safety margin in the budget.
- */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
+import { formatContextBlock, type RetrievedChunk } from '../rag/index.js';
 
 export interface FitInput {
   /** Always sent. */
@@ -56,4 +50,48 @@ export function fitToBudget({ system, history, current, budgetTokens }: FitInput
     estimatedTokens: used,
     overBudget: fixed > budgetTokens,
   };
+}
+
+export interface PromptInput {
+  system: string;
+  history: Msg[];
+  /** What the user typed. */
+  question: string;
+  /** Retrieved chunks. Order does not matter; the best scoring are kept. */
+  chunks: RetrievedChunk[];
+  budgetTokens: number;
+}
+
+export interface PromptResult extends FitResult {
+  /** The chunks that made it into the prompt, best first. `[n]` in the answer means `kept[n - 1]`. */
+  kept: RetrievedChunk[];
+  droppedChunks: number;
+}
+
+/**
+ * Like `fitToBudget`, but the current message carries a context block of retrieved chunks.
+ * When the whole thing is over budget the lowest-scoring chunks go first, then the oldest history.
+ * The best chunk is protected from history trimming: an answer without the document that matched
+ * is worse than an answer without a few old messages.
+ */
+export function buildPrompt({
+  system,
+  history,
+  question,
+  chunks,
+  budgetTokens,
+}: PromptInput): PromptResult {
+  const ranked = [...chunks].sort((a, b) => b.score - a.score);
+  const kept = [...ranked];
+  const current = () => `${formatContextBlock(kept)}\n\nQuestion: ${question}`;
+  const historyTokens = history.reduce((sum, m) => sum + estimateTokens(m.content), 0);
+
+  while (
+    kept.length > 1 &&
+    estimateTokens(system) + estimateTokens(current()) + historyTokens > budgetTokens
+  ) {
+    kept.pop();
+  }
+  const fitted = fitToBudget({ system, history, current: current(), budgetTokens });
+  return { ...fitted, kept, droppedChunks: ranked.length - kept.length };
 }
