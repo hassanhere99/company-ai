@@ -1,0 +1,1 @@
+ALTER TABLE "messages" ADD COLUMN "context_chunk_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL;

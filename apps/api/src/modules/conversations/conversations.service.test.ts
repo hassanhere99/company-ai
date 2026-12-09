@@ -57,6 +57,21 @@ describe('conversations service (real Postgres)', () => {
     ]);
   });
 
+  it('stores the ids of the retrieved chunks on an answer, in order, and defaults to none', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    const ids = [randomUUID(), randomUUID()];
+    await service.append(user, conv.id, { role: 'user', content: 'q' });
+    await service.append(user, conv.id, {
+      role: 'assistant',
+      content: 'a [1] [2]',
+      contextChunkIds: ids,
+    });
+    // The ids point at chunks that a later re-ingest may replace, so there is no foreign key.
+    const history = await service.loadHistory(user, conv.id);
+    expect(history.map((m) => m.contextChunkIds)).toEqual([[], ids]);
+  });
+
   it('keeps conversations separate', async () => {
     const user = newUser();
     const a = await service.create(user);

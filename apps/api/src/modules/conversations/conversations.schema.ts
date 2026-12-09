@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -34,6 +35,15 @@ export const messages = pgTable(
     promptVersion: text('prompt_version'),
     /** sha256 of that prompt's template, to trace an answer to the exact prompt. Null on user messages. */
     promptHash: text('prompt_hash'),
+    /**
+     * Chunks that were in the model's context for this answer, in citation order: `[1]` is the first
+     * id. No foreign key on purpose: re-ingesting a document replaces its chunks, and the old
+     * answer must keep its record of what the model saw.
+     */
+    contextChunkIds: uuid('context_chunk_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('messages_conversation_seq_idx').on(t.conversationId, t.seq)],
