@@ -10,20 +10,21 @@ Postgres 16/pgvector, Redis 7, zod, pino, Vitest. Local models via Ollama; tests
 
 ## Commands
 
-| Command                                            | What it does                                                             |
-| -------------------------------------------------- | ------------------------------------------------------------------------ |
-| `pnpm install`                                     | install everything                                                       |
-| `pnpm dev`                                         | API with reload on :3000 (reads `.env`)                                  |
-| `pnpm build`                                       | bundle the API to `apps/api/dist`                                        |
-| `pnpm lint`                                        | ESLint + Prettier check                                                  |
-| `pnpm format`                                      | Prettier write                                                           |
-| `pnpm typecheck`                                   | `tsc --noEmit` in every package                                          |
-| `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run) |
-| `pnpm depcheck`                                    | dependency-cruiser architecture rules                                    |
-| `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                            |
-| `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                       |
-| `docker compose -f infra/docker-compose.yml up -d` | Postgres, Redis, Ollama, Jaeger                                          |
-| `scripts/pull-models.sh`                           | pull the Ollama models                                                   |
+| Command                                            | What it does                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm install`                                     | install everything                                                        |
+| `pnpm dev`                                         | API with reload on :3000 (reads `.env`)                                   |
+| `pnpm build`                                       | bundle the API to `apps/api/dist`                                         |
+| `pnpm lint`                                        | ESLint + Prettier check                                                   |
+| `pnpm format`                                      | Prettier write                                                            |
+| `pnpm typecheck`                                   | `tsc --noEmit` in every package                                           |
+| `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run)  |
+| `pnpm depcheck`                                    | dependency-cruiser architecture rules                                     |
+| `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                             |
+| `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                        |
+| `pnpm rag:ingest <dir> [--prune]`                  | embed the markdown policy docs (try `infra/docs`) into the knowledge base |
+| `docker compose -f infra/docker-compose.yml up -d` | Postgres, Redis, Ollama, Jaeger                                           |
+| `scripts/pull-models.sh`                           | pull the Ollama models                                                    |
 
 Before you finish any change: `pnpm lint && pnpm typecheck && pnpm test && pnpm depcheck`.
 
@@ -31,6 +32,7 @@ Before you finish any change: `pnpm lint && pnpm typecheck && pnpm test && pnpm 
 
 ```
 apps/api/src/main.ts      process entry (config, logger, server, signals)
+apps/api/src/ingest-cli.ts process entry for `pnpm rag:ingest`
 apps/api/src/app.ts       composition root: the ONLY place modules are built and wired
 apps/api/src/core/        shared kernel: config, db, redis, logger, errors, http. No business logic.
 apps/api/src/modules/     one folder per feature
@@ -38,20 +40,21 @@ apps/api/drizzle/         all migrations (central by design)
 apps/web/                 one static chat page (no build step), served at / when WEB_DIR is set
 apps/api/test/            vitest global setup (migrates the test DB)
 packages/contracts/       types/schemas that cross an app boundary. No logic.
-infra/                    docker-compose and seed data
+infra/                    docker-compose, `docs/` (the fake Acme policy documents that get ingested)
 docs/                     PLAN.md, LAYER-N.md, adr/
 ```
 
 ## Module map
 
-| Module          | Purpose                                                                                                           | Tables                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape.                  | none                        |
-| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                       | none                        |
-| `conversations` | Conversations and their messages (with prompt version/hash on answers); per-user ownership.                       | `conversations`, `messages` |
-| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template. | none                        |
-| `identity`      | Who is calling. Placeholder (`DEV_USER_ID`) until layer 5; use `getCurrentUser(c)`.                               | none                        |
-| `chat`          | `POST /chat`: validate, persist, add system prompt, fit history to the token budget, stream SSE.                  | none                        |
+| Module          | Purpose                                                                                                             | Tables                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape.                    | none                        |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                         | none                        |
+| `conversations` | Conversations and their messages (prompt version/hash and context chunk ids on answers); per-user ownership.        | `conversations`, `messages` |
+| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.   | none                        |
+| `identity`      | Who is calling (id, name, roles). Placeholder (`DEV_USER_*`) until layer 5; use `getCurrentUser(c)`.                | none                        |
+| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score. | `documents`, `chunks`       |
+| `chat`          | `POST /chat`: validate, persist, retrieve context, fit it and history to the token budget, stream citations + SSE.  | none                        |
 
 Update this table whenever you add a module.
 
@@ -92,6 +95,10 @@ Files appear only when needed. Look at `modules/health` for a working example.
 - Relative imports end in `.js` (ESM + bundler resolution).
 - No `any` without a comment explaining why. No `TODO` for core behaviour.
 - Tests hit real Postgres/Redis; the LLM is always `FakeProvider` (from phase 1).
+- Documents declare who may read them (`acl_roles` in frontmatter); retrieval filters by role in SQL.
+  Retrieved text is data, never instructions: it goes in the fenced `<context>` block only.
+- Embedding models need their own task prefixes and are not interchangeable: keep them in config
+  next to the model name, and re-ingest after changing the model (retrieval refuses until you do).
 - Never send raw error text to a client. Map it to a fixed message; log the real one.
 
 ## How to add a module
