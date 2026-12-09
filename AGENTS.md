@@ -1,0 +1,99 @@
+# AGENTS.md
+
+Conventions for humans and coding agents. `CLAUDE.md` is a symlink to this file.
+The spec is `docs/PLAN.md`; the "why" of the structure is in `docs/LAYER-0.md`.
+
+## Stack
+
+Node 22, TypeScript strict (+ `noUncheckedIndexedAccess`), pnpm workspaces, Hono, Drizzle +
+Postgres 16/pgvector, Redis 7, zod, pino, Vitest. Local models via Ollama; tests use fakes.
+
+## Commands
+
+| Command                                            | What it does                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------ |
+| `pnpm install`                                     | install everything                                                       |
+| `pnpm dev`                                         | API with reload on :3000 (reads `.env`)                                  |
+| `pnpm build`                                       | bundle the API to `apps/api/dist`                                        |
+| `pnpm lint`                                        | ESLint + Prettier check                                                  |
+| `pnpm format`                                      | Prettier write                                                           |
+| `pnpm typecheck`                                   | `tsc --noEmit` in every package                                          |
+| `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run) |
+| `pnpm depcheck`                                    | dependency-cruiser architecture rules                                    |
+| `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                            |
+| `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                       |
+| `docker compose -f infra/docker-compose.yml up -d` | Postgres, Redis, Ollama, Jaeger                                          |
+| `scripts/pull-models.sh`                           | pull the Ollama models                                                   |
+
+Before you finish any change: `pnpm lint && pnpm typecheck && pnpm test && pnpm depcheck`.
+
+## Layout
+
+```
+apps/api/src/main.ts      process entry (config, logger, server, signals)
+apps/api/src/app.ts       composition root: the ONLY place modules are built and wired
+apps/api/src/core/        shared kernel: config, db, redis, logger, errors, http. No business logic.
+apps/api/src/modules/     one folder per feature
+apps/api/drizzle/         all migrations (central by design)
+apps/api/test/            vitest global setup (migrates the test DB)
+packages/contracts/       types/schemas that cross an app boundary. No logic.
+infra/                    docker-compose and seed data
+docs/                     PLAN.md, LAYER-N.md, adr/
+```
+
+## Module map
+
+| Module   | Purpose                                                           | Tables |
+| -------- | ----------------------------------------------------------------- | ------ |
+| `health` | `GET /health`: DB + Redis status. Reference for the module shape. | none   |
+
+Update this table whenever you add a module.
+
+## Module shape
+
+```
+modules/<name>/
+  index.ts            PUBLIC API, the only file other modules may import
+  <name>.service.ts   business logic, a factory: create<Name>Service({ ...deps })
+  <name>.routes.ts    HTTP handlers (if any): create<Name>Routes(service) returns a Hono app
+  <name>.repo.ts      all SQL for this module's tables
+  <name>.schema.ts    Drizzle tables this module owns
+  <name>.types.ts     zod schemas + inferred types
+  <name>.service.test.ts  tests next to the code
+  README.md           purpose, public API, depends on, owns tables, how to test (<=30 lines)
+```
+
+Files appear only when needed. Look at `modules/health` for a working example.
+
+## The rules (enforced by `pnpm depcheck` where marked)
+
+1. A module owns its data. Only its `*.repo.ts` touches its tables; others go through `index.ts`.
+2. Import through `index.ts` only. Never `modules/rag/rag.repo`. (depcheck)
+3. No cycles; direction is `chat -> {tools, rag, prompts, cache, guardrails, llm, conversations}
+-> auth -> core`. `core/` never imports `modules/`. (depcheck)
+4. Define once, import everywhere. Never copy a type or function into a second module.
+5. No `utils/`, `helpers/`, `common/` folders. Business meaning goes in a module, plain
+   infrastructure goes in `core/`. (depcheck)
+6. Explicit DI. Services are factories taking deps as arguments. Only `app.ts` wires them. Tests
+   pass fakes directly. Modules depend on narrow interfaces (see how `health` takes probes).
+7. Migrations are central in `apps/api/drizzle/`, generated from all `*.schema.ts`.
+
+## Other conventions
+
+- Config comes only from `core/config.ts` (zod-validated). Never read `process.env` elsewhere.
+- Throw `AppError` for expected failures; `core/http.ts` turns it into the `ApiError` JSON body.
+- Log with the request-scoped logger (`c.get('logger')`), not `console`.
+- Relative imports end in `.js` (ESM + bundler resolution).
+- No `any` without a comment explaining why. No `TODO` for core behaviour.
+- Tests hit real Postgres/Redis; the LLM is always `FakeProvider` (from phase 1).
+
+## How to add a module
+
+1. `mkdir apps/api/src/modules/<name>` and add the files from "Module shape" that you need.
+2. Write the service as a factory with explicit deps; export only what others need from `index.ts`.
+3. If it has tables: add `<name>.schema.ts`, run `pnpm db:generate`, review the SQL in
+   `apps/api/drizzle/`, commit it. Only `<name>.repo.ts` queries them.
+4. Wire it in `app.ts` (construct the service, `app.route('/<path>', create<Name>Routes(...))`).
+5. Write `<name>.service.test.ts` with fakes for deps, plus a real-DB test if there is SQL.
+6. Write the module `README.md` and add a row to the module map above.
+7. Run `pnpm lint && pnpm typecheck && pnpm test && pnpm depcheck`.
