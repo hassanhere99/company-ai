@@ -11,7 +11,7 @@ import {
   TEST_SERVICE_TOKEN,
   type FakeMcpServer,
   type FakeTool,
-} from './tools.testkit.js';
+} from '../../../test/fake-mcp.js';
 import type { ToolsService } from './index.js';
 
 const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });

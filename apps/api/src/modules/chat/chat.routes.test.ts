@@ -58,6 +58,8 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
         llm,
         conversations,
         model: 'test-model',
+        toolModel: 'test-model-big',
+        maxToolIterations: 5,
         prompts: options.prompts ?? realPrompts,
         rag: { retrieve: () => Promise.resolve([]) }, // retrieval has its own tests in chat.rag.test.ts
         persona: { company: 'Acme', assistantName: 'Acme Assistant' },

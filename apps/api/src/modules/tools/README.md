@@ -29,4 +29,4 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
 - **Depends on**: `llm` (the `ToolDef` type), `core` (redis, logger, config types).
   **Owns tables**: none (Redis keys `tools:pending:*`, `tools:used:*`).
 - **Test**: `pnpm test apps/api/src/modules/tools` (real MCP servers on random ports via
-  `tools.testkit.ts`, real Redis).
+  `test/fake-mcp.ts`, real Redis).

@@ -1,16 +1,32 @@
 # chat
 
-`POST /chat`: takes a question, streams the answer as server-sent events.
+`POST /chat`: takes a question, streams the answer as server-sent events. `POST /chat/confirm`:
+approves or rejects a write action the model proposed.
 
-- **Public API** (`index.ts`): `createChatService({ llm, conversations, model, prompts, rag, persona, contextBudgetTokens, now? })`,
+- **Public API** (`index.ts`): `createChatService({ llm, conversations, model, toolModel, tools?, maxToolIterations, prompts, rag, persona, contextBudgetTokens, now? })`,
   `createChatRoutes(service)`.
 - **Request**: `{ conversationId?: uuid, message: 1-4000 chars }` (`ChatRequestSchema` in
   `@company-ai/contracts`). Body limit 64 KB. Bad input is a 400, a foreign or unknown
   conversation is a 404, both before any streaming starts.
 - **Response**: `text/event-stream`, header `X-Conversation-Id`. Events `citation`* (one per
   passage sent to the model: `n`, `documentId`, `chunkId`, `title`, `headingPath`, `score`), then
-  `token`*, then one `done` (`conversationId`, `messageId`, `usage`) or one `error` (`code`, safe
-  `message`). `tool_call`, `tool_result` are in the contract but not emitted yet.
+  `token`*, and between model calls `tool_call` and `tool_result` (a short summary, never the raw
+  data); then the stream ends with exactly one of `done` (`conversationId`, `messageId`, `usage`),
+  `error` (`code`, safe `message`) or `confirmation_required` (`actionId`, `tool`, `argsSummary`,
+  `expiresAt`: a write action is waiting for a human).
+- **Tool loop** (`chat.loop.ts`): with tools up, the model gets them and `MODEL_BIG` answers (small
+  models call tools badly; layer 7's router refines this). Up to `TOOL_MAX_ITERATIONS` (5) model
+  calls; then `error tool_loop_limit`. Per call: arguments are checked with the shared zod schema
+  first; unknown tool, invalid arguments, tool errors and timeouts all go back to the model as the
+  tool's result so it can correct itself. A **read** tool runs at once. A **write** tool never runs
+  on the model's say-so: the state (transcript, the round, the iteration count) is stored in Redis
+  with the pending action (5 minutes) and the stream ends with `confirmation_required`.
+  The assistant's tool calls and the tool results are stored as messages once a round is complete.
+- **`POST /chat/confirm`** `{ actionId, approve }`: same user only. 404 for an unknown, expired or
+  someone else's action, 409 if it was already answered (all before streaming). Approve runs the
+  tool with `idempotencyKey = actionId` and the exact arguments the human saw, then resumes the loop
+  and streams the answer. Reject tells the model the user declined. The action is consumed
+  atomically (Lua script in `tools`), so a double click or two tabs run it once.
 - **Order**: store the user message, render the system prompt, retrieve passages for the user's
   roles, fit passages + history to the budget, send citations, call the model, store the answer with
   the prompt `version` + `hash` and the ids of the chunks the model saw (`contextChunkIds`).
@@ -29,6 +45,8 @@
 - **Retrieval failures** end the stream with an `error` event (`knowledge_base_unavailable` when the
   embedding model changed and documents need re-ingesting, else `llm_*`). The model is never asked
   to answer without its context.
-- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `identity`, `core`. **Owns tables**: none.
+- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `identity`, `core`. **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/chat` (real Postgres, `FakeProvider`;
-  `chat.rag.test.ts` ingests `infra/docs` and checks grounding, citations and ACLs).
+  `chat.rag.test.ts` ingests `infra/docs` and checks grounding, citations and ACLs;
+  `chat.tools.test.ts` runs the loop against real MCP servers on random ports: read tool, confirm,
+  reject, expiry, other user, double-click race, invalid arguments, timeout, loop cap).

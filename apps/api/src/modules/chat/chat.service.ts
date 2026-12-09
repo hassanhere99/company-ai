@@ -1,17 +1,29 @@
-import type { ChatRequest, SseEvent, Usage } from '@company-ai/contracts';
+import type { ChatRequest, SseEvent } from '@company-ai/contracts';
+import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
-import type { ConversationsService } from '../conversations/index.js';
-import { LLMAbortedError, type LLMProvider } from '../llm/index.js';
+import type { ConversationsService, StoredMessage } from '../conversations/index.js';
+import { LLMAbortedError, type LLMProvider, type Msg } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
 import type { RagService } from '../rag/index.js';
+import type { ToolsService } from '../tools/index.js';
 import { buildPrompt } from './chat.context.js';
 import { toClientError } from './chat.errors.js';
+import { ResumeStateSchema, runToolLoop, type LoopDeps, type Progress } from './chat.loop.js';
 
 export interface ChatServiceDeps {
   llm: LLMProvider;
   conversations: ConversationsService;
-  /** Which model answers. A router picks per request in layer 7. */
+  /** Which model answers when no tools are offered. A router picks per request in layer 7. */
   model: string;
+  /**
+   * Which model answers when tools are offered (`MODEL_BIG`). Small models call tools badly: wrong
+   * names, invented arguments. Layer 7's router will refine this choice.
+   */
+  toolModel: string;
+  /** The MCP tools. Optional: without it (or with no server up) the chat is a plain Q&A. */
+  tools?: ToolsService;
+  /** Most model calls one question may use while it keeps asking for tools. */
+  maxToolIterations: number;
   prompts: PromptsService;
   /** Finds the company documents relevant to a question. */
   rag: Pick<RagService, 'retrieve'>;
@@ -40,25 +52,109 @@ export interface ChatService {
     userName: string;
     /** Decides which documents may be retrieved for this user. */
     roles: string[];
+    /** Whom tool calls act for (sent to the MCP servers as `X-User-Email`; layer-4 placeholder). */
+    userEmail: string;
     request: ChatRequest;
     /** Aborted when the client disconnects. */
     signal: AbortSignal;
     logger: Logger;
   }): Promise<ChatTurn>;
+
+  /**
+   * Answer a `confirmation_required` event: approve or reject the pending write action, then carry
+   * on the tool loop and stream the rest of the turn. Throws before streaming: 404 if the action is
+   * unknown, expired or someone else's, 409 if it was already answered. The action is consumed
+   * atomically, so concurrent calls cannot run it twice.
+   */
+  confirm(input: {
+    userId: string;
+    userEmail: string;
+    actionId: string;
+    approve: boolean;
+    signal: AbortSignal;
+    logger: Logger;
+  }): Promise<ChatTurn>;
+}
+
+function toMsg(m: StoredMessage): Msg {
+  return {
+    role: m.role,
+    content: m.content,
+    ...(m.toolCalls ? { toolCalls: m.toolCalls } : {}),
+    ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
+    ...(m.toolName ? { toolName: m.toolName } : {}),
+  };
 }
 
 export function createChatService({
   llm,
   conversations,
   model,
+  toolModel,
+  tools,
+  maxToolIterations,
   prompts,
   rag,
   persona,
   contextBudgetTokens,
   now = () => new Date(),
 }: ChatServiceDeps): ChatService {
+  /** Run the loop and turn any failure into the stream's last event, saving what was written. */
+  async function* guarded(
+    loop: (progress: Progress) => AsyncGenerator<SseEvent>,
+    ctx: { userId: string; conversationId: string; signal: AbortSignal; logger: Logger },
+    promptTrace: { version: string; hash: string },
+    contextChunkIds: () => string[],
+  ): AsyncGenerator<SseEvent> {
+    const { userId, conversationId, signal, logger } = ctx;
+    const progress: Progress = { partialAnswer: '' };
+    try {
+      yield* loop(progress);
+    } catch (err) {
+      // Keep what the model said so far, flagged so nobody mistakes it for a full answer.
+      if (progress.partialAnswer) {
+        await conversations
+          .append(userId, conversationId, {
+            role: 'assistant',
+            content: progress.partialAnswer,
+            interrupted: true,
+            prompt: promptTrace,
+            contextChunkIds: contextChunkIds(),
+          })
+          .catch((saveErr: unknown) =>
+            logger.error({ err: saveErr, conversationId }, 'saving partial answer failed'),
+          );
+      }
+      if (signal.aborted || err instanceof LLMAbortedError) {
+        logger.info(
+          { conversationId, partialChars: progress.partialAnswer.length },
+          'client left mid-answer',
+        );
+        return;
+      }
+      logger.error({ err, conversationId }, 'chat turn failed');
+      yield { event: 'error', data: toClientError(err) };
+    }
+  }
+
+  const loopDeps = (input: {
+    userId: string;
+    userEmail: string;
+    conversationId: string;
+    signal: AbortSignal;
+    logger: Logger;
+  }): LoopDeps => ({
+    llm,
+    conversations,
+    tools,
+    toolModel,
+    model,
+    maxIterations: maxToolIterations,
+    ...input,
+  });
+
   return {
-    async start({ userId, userName, roles, request, signal, logger }) {
+    async start({ userId, userName, userEmail, roles, request, signal, logger }) {
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
       const history = request.conversationId
         ? await conversations.loadHistory(userId, conversationId)
@@ -76,94 +172,115 @@ export function createChatService({
         today: now().toISOString().slice(0, 10),
       });
       const promptTrace = { version: prompt.version, hash: prompt.hash };
+      /** Chunks the model was shown, in citation order. Stored with the answer. */
+      let contextChunkIds: string[] = [];
 
-      async function* events(): AsyncGenerator<SseEvent> {
-        let answer = '';
-        let usage: Usage = { promptTokens: 0, completionTokens: 0 };
-        /** Chunks the model was shown, in citation order. Stored with the answer. */
-        let contextChunkIds: string[] = [];
-
-        /** Keep what the model said so far, flagged so nobody mistakes it for a full answer. */
-        const savePartial = async () => {
-          if (!answer) return;
-          await conversations
-            .append(userId, conversationId, {
-              role: 'assistant',
-              content: answer,
-              interrupted: true,
-              prompt: promptTrace,
-              contextChunkIds,
-            })
-            .catch((err: unknown) =>
-              logger.error({ err, conversationId }, 'saving partial answer failed'),
-            );
-        };
-
-        try {
-          const retrieved = await rag.retrieve(request.message, { roles });
-          const fitted = buildPrompt({
-            system: prompt.text,
-            history: history.map((m) => ({ role: m.role, content: m.content })),
-            question: request.message,
-            chunks: retrieved,
-            budgetTokens: contextBudgetTokens,
-          });
-          if (fitted.droppedChunks > 0 || fitted.droppedMessages > 0 || fitted.overBudget) {
-            logger.info(
-              {
-                conversationId,
-                droppedChunks: fitted.droppedChunks,
-                droppedMessages: fitted.droppedMessages,
-                estimatedTokens: fitted.estimatedTokens,
-                overBudget: fitted.overBudget,
-              },
-              'context trimmed to fit the budget',
-            );
-          }
-          contextChunkIds = fitted.kept.map((c) => c.chunkId);
-          // Sources first, so the client can show them while the answer is still being written.
-          for (const [i, c] of fitted.kept.entries()) {
-            yield {
-              event: 'citation',
-              data: {
-                n: i + 1,
-                documentId: c.documentId,
-                chunkId: c.chunkId,
-                title: c.title,
-                headingPath: c.headingPath,
-                score: c.score,
-              },
-            };
-          }
-
-          for await (const chunk of llm.chat({ model, messages: fitted.messages, signal })) {
-            if (chunk.type === 'text') {
-              answer += chunk.delta;
-              yield { event: 'token', data: { text: chunk.delta } };
-            } else if (chunk.type === 'done') {
-              usage = chunk.usage;
-            }
-            // tool_call chunks cannot happen yet: no tools are offered until layer 4.
-          }
-          const saved = await conversations.append(userId, conversationId, {
-            role: 'assistant',
-            content: answer,
+      async function* events(progress: Progress): AsyncGenerator<SseEvent> {
+        const retrieved = await rag.retrieve(request.message, { roles });
+        const fitted = buildPrompt({
+          system: prompt.text,
+          history: history.map(toMsg),
+          question: request.message,
+          chunks: retrieved,
+          budgetTokens: contextBudgetTokens,
+        });
+        if (fitted.droppedChunks > 0 || fitted.droppedMessages > 0 || fitted.overBudget) {
+          logger.info(
+            {
+              conversationId,
+              droppedChunks: fitted.droppedChunks,
+              droppedMessages: fitted.droppedMessages,
+              estimatedTokens: fitted.estimatedTokens,
+              overBudget: fitted.overBudget,
+            },
+            'context trimmed to fit the budget',
+          );
+        }
+        contextChunkIds = fitted.kept.map((c) => c.chunkId);
+        // Sources first, so the client can show them while the answer is still being written.
+        for (const [i, c] of fitted.kept.entries()) {
+          yield {
+            event: 'citation',
+            data: {
+              n: i + 1,
+              documentId: c.documentId,
+              chunkId: c.chunkId,
+              title: c.title,
+              headingPath: c.headingPath,
+              score: c.score,
+            },
+          };
+        }
+        yield* runToolLoop(
+          loopDeps({ userId, userEmail, conversationId, signal, logger }),
+          {
+            transcript: fitted.messages,
+            iteration: 0,
+            usage: { promptTokens: 0, completionTokens: 0 },
             prompt: promptTrace,
             contextChunkIds,
-          });
-          yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
-        } catch (err) {
-          await savePartial();
-          if (signal.aborted || err instanceof LLMAbortedError) {
-            logger.info({ conversationId, partialChars: answer.length }, 'client left mid-answer');
-            return;
-          }
-          logger.error({ err, conversationId }, 'chat turn failed');
-          yield { event: 'error', data: toClientError(err) };
-        }
+          },
+          progress,
+        );
       }
 
-      return { conversationId, events: events() };
+      return {
+        conversationId,
+        events: guarded(
+          events,
+          { userId, conversationId, signal, logger },
+          promptTrace,
+          () => contextChunkIds,
+        ),
+      };
+    },
+
+    async confirm({ userId, userEmail, actionId, approve, signal, logger }) {
+      if (!tools) throw AppError.notFound('Action not found');
+      const consumed = await tools.pending.consume(actionId, userId);
+      if (consumed.status === 'already_used') {
+        throw new AppError('conflict', 409, 'This action has already been answered');
+      }
+      if (consumed.status !== 'ok') throw AppError.notFound('Action not found or expired');
+
+      const { action } = consumed;
+      const state = ResumeStateSchema.safeParse(action.payload);
+      if (!state.success) {
+        logger.error({ actionId }, 'pending action holds an unreadable state');
+        throw AppError.notFound('Action not found or expired');
+      }
+      const { conversationId } = action;
+      logger.info(
+        { actionId, tool: action.tool, approve, conversationId },
+        'write action answered',
+      );
+
+      return {
+        conversationId,
+        events: guarded(
+          (progress) =>
+            runToolLoop(
+              loopDeps({ userId, userEmail, conversationId, signal, logger }),
+              {
+                transcript: state.data.transcript,
+                iteration: state.data.iteration,
+                usage: state.data.usage,
+                prompt: state.data.prompt,
+                contextChunkIds: state.data.contextChunkIds,
+                resume: {
+                  round: state.data.round,
+                  actionId,
+                  approved: approve,
+                  approvedArgs: action.args,
+                },
+              },
+              progress,
+            ),
+          { userId, conversationId, signal, logger },
+          state.data.prompt,
+          () => state.data.contextChunkIds,
+        ),
+      };
     },
   };
 }
