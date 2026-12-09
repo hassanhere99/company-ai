@@ -41,6 +41,7 @@ function provider(fetchImpl: typeof fetch, timeoutMs = 5000): LLMProvider {
     baseUrl: 'http://ollama.test:11434/',
     timeoutMs,
     numCtx: 8192,
+    embedNumCtx: 2048,
     maxOutputTokens: 1024,
     fetch: fetchImpl,
   });
@@ -204,9 +205,12 @@ describe('OllamaProvider.embed', () => {
     ]);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe('http://ollama.test:11434/api/embed');
+    // Options are explicit, never Ollama's defaults.
     expect(sentBody(init)).toEqual({
       model: 'nomic-embed-text',
       input: ['a', 'b'],
+      truncate: false,
+      options: { num_ctx: 2048 },
     });
   });
 

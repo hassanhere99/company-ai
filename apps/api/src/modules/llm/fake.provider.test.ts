@@ -96,4 +96,39 @@ describe('FakeProvider', () => {
     expect(a).toHaveLength(768);
     expect(a).toEqual(b);
   });
+
+  describe('embed: hashed bag of words', () => {
+    const cosine = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + v * (b[i] ?? 0), 0);
+    const embed = async (...texts: string[]) => createFakeProvider().embed(texts, 'm');
+
+    it('returns unit vectors', async () => {
+      const [v] = await embed('sick leave policy');
+      expect(Math.hypot(...(v ?? []))).toBeCloseTo(1, 10);
+    });
+
+    it('scores texts that share words higher than texts that share none', async () => {
+      const [query, related, unrelated] = await embed(
+        'how many sick leaves do I get',
+        'Sick leave: staff get 10 sick leave days a year',
+        'Laptops are replaced every three years',
+      );
+      expect(cosine(query ?? [], related ?? [])).toBeGreaterThan(0.4);
+      expect(cosine(query ?? [], unrelated ?? [])).toBeLessThan(0.05);
+    });
+
+    it('ignores case, plurals, punctuation and the task prefixes', async () => {
+      const [a, b, c] = await embed(
+        'Sick Leaves!',
+        'search_query: sick leave',
+        'search_document: sick leave',
+      );
+      expect(cosine(a ?? [], b ?? [])).toBeCloseTo(1, 10);
+      expect(cosine(b ?? [], c ?? [])).toBeCloseTo(1, 10);
+    });
+
+    it('still returns a valid unit vector for text without words', async () => {
+      const [v] = await embed('???', '');
+      expect(Math.hypot(...(v ?? []))).toBeCloseTo(1, 10);
+    });
+  });
 });

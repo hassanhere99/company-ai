@@ -8,6 +8,7 @@ export interface LlmConfig {
   OLLAMA_URL: string;
   LLM_TIMEOUT_MS: number;
   OLLAMA_NUM_CTX: number;
+  OLLAMA_EMBED_NUM_CTX: number;
   LLM_MAX_OUTPUT_TOKENS: number;
 }
 
@@ -19,6 +20,7 @@ export function createLlmProvider(config: LlmConfig): LLMProvider {
         baseUrl: config.OLLAMA_URL,
         timeoutMs: config.LLM_TIMEOUT_MS,
         numCtx: config.OLLAMA_NUM_CTX,
+        embedNumCtx: config.OLLAMA_EMBED_NUM_CTX,
         maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
       });
     case 'fake':
