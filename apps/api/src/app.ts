@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
 import type { Config } from './core/config.js';
-import { createDb } from './core/db.js';
+import { createDb, type Db } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
@@ -10,8 +10,34 @@ import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
 import { createIdentityMiddleware } from './modules/identity/index.js';
-import { createLlmProvider } from './modules/llm/index.js';
+import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
+import { createRagService } from './modules/rag/index.js';
+
+/** The knowledge base: shared by the API (retrieval) and the ingest CLI (writing). */
+function createRag(db: Db, llm: LLMProvider, config: Config) {
+  return createRagService({
+    db,
+    llm,
+    config: {
+      model: config.EMBED_MODEL,
+      identity: `${config.LLM_PROVIDER}:${config.EMBED_MODEL}`,
+      documentPrefix: config.EMBED_DOCUMENT_PREFIX,
+      queryPrefix: config.EMBED_QUERY_PREFIX,
+      batchSize: config.RAG_EMBED_BATCH_SIZE,
+      topK: config.RAG_TOP_K,
+      minScore: config.RAG_MIN_SCORE,
+      chunkTokens: config.RAG_CHUNK_TOKENS,
+      chunkOverlap: config.RAG_CHUNK_OVERLAP,
+    },
+  });
+}
+
+/** Just enough wiring for `pnpm rag:ingest`: a database and the embedding model, no web server. */
+export function createIngestApp(config: Config) {
+  const { db, close } = createDb(config.DATABASE_URL);
+  return { rag: createRag(db, createLlmProvider(config), config), close };
+}
 
 /**
  * Composition root. The only place where modules are constructed and wired together.

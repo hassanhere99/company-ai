@@ -1,0 +1,58 @@
+import type { Db } from '../../core/db.js';
+import type { LLMProvider } from '../llm/index.js';
+import { createEmbedder, type EmbedderConfig } from './rag.embedder.js';
+import { EmbeddingModelMismatchError } from './rag.errors.js';
+import { createIngestor } from './rag.ingest.js';
+import { createRagRepo } from './rag.repo.js';
+import type { IngestOptions, IngestSummary, RetrieveOptions, RetrievedChunk } from './rag.types.js';
+
+export interface RagConfig extends EmbedderConfig {
+  topK: number;
+  minScore: number;
+  chunkTokens: number;
+  chunkOverlap: number;
+}
+
+export interface RagService {
+  /** Read every `.md` file in `dir` and bring the database in line with it. */
+  ingest(dir: string, options?: IngestOptions): Promise<IngestSummary>;
+  /**
+   * Chunks relevant to `query`, best first, limited to documents `roles` may read and to scores of
+   * at least `minScore`. Empty when nothing is close enough. Throws `EmbeddingModelMismatchError`
+   * when the stored vectors came from another model than the configured one.
+   */
+  retrieve(query: string, options: RetrieveOptions): Promise<RetrievedChunk[]>;
+}
+
+export function createRagService({
+  db,
+  llm,
+  config,
+}: {
+  db: Db;
+  llm: Pick<LLMProvider, 'embed'>;
+  config: RagConfig;
+}): RagService {
+  const repo = createRagRepo(db);
+  const embedder = createEmbedder(llm, config);
+  const ingest = createIngestor({
+    repo,
+    embedder,
+    chunking: { maxTokens: config.chunkTokens, overlap: config.chunkOverlap },
+  });
+
+  return {
+    ingest,
+
+    async retrieve(query, { roles, k = config.topK, minScore = config.minScore }) {
+      // Checked before embedding the query: no point asking the model when we must refuse anyway.
+      const stored = await repo.embeddingModels();
+      if (stored.some((m) => m !== embedder.identity)) {
+        throw new EmbeddingModelMismatchError(stored, embedder.identity);
+      }
+      const embedding = await embedder.embedQuery(query);
+      const found = await repo.search({ embedding, roles, limit: k });
+      return found.filter((c) => c.score >= minScore);
+    },
+  };
+}
