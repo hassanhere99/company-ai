@@ -39,6 +39,24 @@ describe('conversations service (real Postgres)', () => {
     expect((await service.loadHistory(user, conv.id))[0]?.interrupted).toBe(true);
   });
 
+  it('stores the prompt version and hash on an assistant message and returns them', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    await service.append(user, conv.id, { role: 'user', content: 'hi' });
+    const saved = await service.append(user, conv.id, {
+      role: 'assistant',
+      content: 'hello',
+      prompt: { version: 'v1', hash: 'abc123' },
+    });
+    expect(saved).toMatchObject({ promptVersion: 'v1', promptHash: 'abc123' });
+
+    const history = await service.loadHistory(user, conv.id);
+    expect(history.map((m) => [m.promptVersion, m.promptHash])).toEqual([
+      [null, null],
+      ['v1', 'abc123'],
+    ]);
+  });
+
   it('keeps conversations separate', async () => {
     const user = newUser();
     const a = await service.create(user);

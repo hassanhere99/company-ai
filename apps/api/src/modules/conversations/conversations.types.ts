@@ -12,6 +12,9 @@ export interface StoredMessage {
   role: MessageRole;
   content: string;
   interrupted: boolean;
+  /** Set on assistant messages: the prompt version that was in force. */
+  promptVersion: string | null;
+  promptHash: string | null;
   createdAt: Date;
 }
 
@@ -19,4 +22,6 @@ export interface NewMessage {
   role: MessageRole;
   content: string;
   interrupted?: boolean;
+  /** For assistant messages: which system prompt produced the answer. */
+  prompt?: { version: string; hash: string };
 }
