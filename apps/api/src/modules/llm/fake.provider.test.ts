@@ -11,6 +11,28 @@ async function collect(stream: AsyncIterable<ChatChunk>): Promise<ChatChunk[]> {
 const user = (content: string) => ({ role: 'user' as const, content });
 
 describe('FakeProvider', () => {
+  it('lets a rule build its reply from the request, e.g. from the system message', async () => {
+    const fake = createFakeProvider({
+      rules: [
+        {
+          when: 'who',
+          reply: (req) => `I was told: ${req.messages.find((m) => m.role === 'system')?.content}`,
+        },
+      ],
+    });
+    const chunks = [];
+    for await (const c of fake.chat({
+      model: 'm',
+      messages: [
+        { role: 'system', content: 'be Acme' },
+        { role: 'user', content: 'who are you' },
+      ],
+    }))
+      chunks.push(c);
+    const text = chunks.flatMap((c) => (c.type === 'text' ? [c.delta] : [])).join('');
+    expect(text).toBe('I was told: be Acme');
+  });
+
   it('streams a scripted reply word by word, then usage', async () => {
     const fake = createFakeProvider({ rules: [{ when: 'leave', reply: 'Take two days off' }] });
     const chunks = await collect(fake.chat({ model: 'm', messages: [user('apply LEAVE please')] }));

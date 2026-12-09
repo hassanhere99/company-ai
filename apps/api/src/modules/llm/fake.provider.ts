@@ -5,7 +5,8 @@ import type { ChatChunk, ChatRequest, LLMProvider, Msg } from './llm.types.js';
 export interface FakeRule {
   /** String: case-insensitive substring of the last user message. RegExp: tested against it. */
   when: string | RegExp;
-  reply: string;
+  /** Text, or a function of the request: lets a test script a model that reads its system prompt. */
+  reply: string | ((req: ChatRequest) => string);
   /** Pause before each token. Lets tests hold a stream open (disconnects, timeouts). */
   tokenDelayMs?: number;
   /** Throw this instead of finishing, after `failAfterTokens` tokens (default 0). */
@@ -68,7 +69,9 @@ export function createFakeProvider(options: FakeProviderOptions = {}): FakeProvi
     calls.push(req);
     const last = [...req.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
     const rule = rules.find((r) => matches(r, last));
-    const tokens = tokenize(rule ? rule.reply : defaultReply(last));
+    const tokens = tokenize(
+      rule ? (typeof rule.reply === 'function' ? rule.reply(req) : rule.reply) : defaultReply(last),
+    );
     const delay = rule?.tokenDelayMs ?? options.tokenDelayMs ?? 0;
     const failure = rule?.failWith;
     const failAfter = rule?.failAfterTokens ?? 0;
