@@ -21,7 +21,7 @@ cp .env.example .env
 docker compose -f infra/docker-compose.yml up -d    # postgres, redis, ollama, jaeger
 pnpm db:migrate                                     # creates the vector extension
 pnpm dev                                            # API on http://localhost:3000
-curl localhost:3000/health                          # {"status":"ok", ...}
+curl localhost:3000/health/ready                    # {"status":"ok", ...}
 ```
 
 Models are only needed from layer 1 onward. Without a GPU, the 1.5b model is comfortable and the 7b

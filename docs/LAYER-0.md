@@ -77,9 +77,10 @@ flowchart LR
 ```bash
 docker compose -f infra/docker-compose.yml up -d
 cp .env.example .env && pnpm install && pnpm db:migrate && pnpm dev
-curl -i localhost:3000/health            # 200
+curl -i localhost:3000/health/ready      # 200
 docker compose -f infra/docker-compose.yml stop redis
-curl -i localhost:3000/health            # 503, with checks.redis.error
+curl -i localhost:3000/health/ready      # 503, checks.redis.ok=false (details in the API log)
+curl -i localhost:3000/health/live       # still 200: liveness never calls dependencies
 ```
 
 ## Migrations

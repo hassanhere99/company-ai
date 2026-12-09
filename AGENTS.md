@@ -43,9 +43,9 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 
 ## Module map
 
-| Module   | Purpose                                                           | Tables |
-| -------- | ----------------------------------------------------------------- | ------ |
-| `health` | `GET /health`: DB + Redis status. Reference for the module shape. | none   |
+| Module   | Purpose                                                                                          | Tables |
+| -------- | ------------------------------------------------------------------------------------------------ | ------ |
+| `health` | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape. | none   |
 
 Update this table whenever you add a module.
 

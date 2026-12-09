@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../../../test/test-env.js';
 import { createDb } from '../../core/db.js';
 import { createHttpApp } from '../../core/http.js';
@@ -48,7 +48,7 @@ describe('health service (fake probes)', () => {
   });
 });
 
-describe('GET /health (HTTP)', () => {
+describe('health HTTP routes', () => {
   const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
   const buildApp = (checks: Parameters<typeof createHealthService>[0]['checks']) => {
     const app = createHttpApp(logger);
@@ -56,21 +56,36 @@ describe('GET /health (HTTP)', () => {
     return app;
   };
 
-  it('returns 200 when up', async () => {
-    const res = await buildApp({ database: ok, redis: ok }).request('/health');
+  it('GET /health/ready returns 200 when up', async () => {
+    const res = await buildApp({ database: ok, redis: ok }).request('/health/ready');
     expect(res.status).toBe(200);
     expect(res.headers.get('x-request-id')).toBeTruthy();
   });
 
-  it('returns 503 with details when a dependency is down', async () => {
-    const res = await buildApp({ database: ok, redis: down('boom') }).request('/health');
+  it('GET /health/ready returns 503 naming the failing dependency but not the error text', async () => {
+    const res = await buildApp({
+      database: ok,
+      redis: down('connect ECONNREFUSED 10.0.0.5:6379'),
+    }).request('/health/ready');
     expect(res.status).toBe(503);
-    const body = (await res.json()) as {
+    const text = await res.text();
+    expect(text).not.toContain('ECONNREFUSED');
+    expect(text).not.toContain('10.0.0.5');
+    const body = JSON.parse(text) as {
       status: string;
-      checks: Record<string, { error?: string }>;
+      checks: Record<string, Record<string, unknown>>;
     };
     expect(body.status).toBe('down');
-    expect(body.checks.redis?.error).toBe('boom');
+    expect(body.checks.redis).toMatchObject({ ok: false });
+    expect(body.checks.redis).not.toHaveProperty('error');
+    expect(body.checks.database).toMatchObject({ ok: true });
+  });
+
+  it('GET /health/live stays 200 and calls no dependency even when all are down', async () => {
+    const probe = vi.fn(down('boom'));
+    const res = await buildApp({ database: probe, redis: probe }).request('/health/live');
+    expect(res.status).toBe(200);
+    expect(probe).not.toHaveBeenCalled();
   });
 });
 
