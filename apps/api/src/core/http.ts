@@ -6,7 +6,13 @@ import { toErrorResponse, AppError } from './errors.js';
 import { withRequestId, type Logger } from './logger.js';
 
 export type AppEnv = {
-  Variables: { requestId: string; logger: Logger; userId?: string; userName?: string };
+  Variables: {
+    requestId: string;
+    logger: Logger;
+    userId?: string;
+    userName?: string;
+    userRoles?: string[];
+  };
 };
 
 /** Hono app with request-id, access logging, a JSON 404 and the central error handler. */

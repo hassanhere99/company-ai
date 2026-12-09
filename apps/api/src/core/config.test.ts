@@ -41,9 +41,9 @@ describe('loadConfig', () => {
 });
 
 describe('loadConfig: prompt settings', () => {
-  it('defaults to prompt v1 and a 6000 token budget', () => {
+  it('defaults to prompt v2 and a 6000 token budget', () => {
     expect(loadConfig(valid)).toMatchObject({
-      SYSTEM_PROMPT_VERSION: 'v1',
+      SYSTEM_PROMPT_VERSION: 'v2',
       CONTEXT_BUDGET_TOKENS: 6000,
       COMPANY_NAME: 'Acme',
     });
@@ -81,5 +81,53 @@ describe('loadConfig: prompt settings', () => {
     expect(() => loadConfig({ ...valid, CONTEXT_BUDGET_TOKENS: budget })).toThrow(
       /CONTEXT_BUDGET_TOKENS/,
     );
+  });
+});
+
+describe('loadConfig: retrieval settings', () => {
+  it('has defaults for nomic-embed-text, including its task prefixes', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      EMBED_MODEL: 'nomic-embed-text',
+      EMBED_DOCUMENT_PREFIX: 'search_document: ',
+      EMBED_QUERY_PREFIX: 'search_query: ',
+      OLLAMA_EMBED_NUM_CTX: 2048,
+      RAG_TOP_K: 4,
+      RAG_MIN_SCORE: 0.55,
+      RAG_CHUNK_TOKENS: 500,
+      RAG_CHUNK_OVERLAP: 0.15,
+    });
+  });
+
+  it('lets another model drop the prefixes', () => {
+    const config = loadConfig({
+      ...valid,
+      EMBED_MODEL: 'other',
+      EMBED_DOCUMENT_PREFIX: '',
+      EMBED_QUERY_PREFIX: '',
+    });
+    expect(config).toMatchObject({ EMBED_DOCUMENT_PREFIX: '', EMBED_QUERY_PREFIX: '' });
+  });
+
+  it.each([
+    ['RAG_MIN_SCORE', '1.5'],
+    ['RAG_MIN_SCORE', '-0.1'],
+    ['RAG_TOP_K', '0'],
+    ['RAG_CHUNK_OVERLAP', '0.9'],
+    ['RAG_CHUNK_TOKENS', '10'],
+    ['RAG_EMBED_BATCH_SIZE', '0'],
+  ])('rejects %s=%s', (name, value) => {
+    expect(() => loadConfig({ ...valid, [name]: value })).toThrow(new RegExp(name));
+  });
+
+  it('gives the dev user every role by default, and parses a list', () => {
+    expect(loadConfig(valid).DEV_USER_ROLES).toEqual(['intern', 'employee', 'hr', 'admin']);
+    expect(loadConfig({ ...valid, DEV_USER_ROLES: ' intern , employee ' }).DEV_USER_ROLES).toEqual([
+      'intern',
+      'employee',
+    ]);
+  });
+
+  it.each(['ceo', 'intern,root', ''])('rejects DEV_USER_ROLES=%j', (roles) => {
+    expect(() => loadConfig({ ...valid, DEV_USER_ROLES: roles })).toThrow(/DEV_USER_ROLES/);
   });
 });
