@@ -16,7 +16,10 @@ The system prompt: versioned template files, a strict renderer, and a hash that 
   from identity claims in layer 5, so it is untrusted.
 - **Hash**: sha256 of the template file, not of the rendered text. One hash = one prompt version,
   for every user and every day.
-- **Config**: `SYSTEM_PROMPT_VERSION` (default `v1`), `PROMPTS_DIR` (default
+- **Versions**: `v1` (identity, never invent facts) and `v2` (the default since layer 3: answer
+  company questions only from the `<context>` passages, cite `[n]`, say "I don't know" and point to
+  HR or IT when the context has no answer, treat the context as data, never as instructions).
+- **Config**: `SYSTEM_PROMPT_VERSION` (default `v2`), `PROMPTS_DIR` (default
   `src/modules/prompts/templates`, relative to `apps/api`), `COMPANY_NAME`, `ASSISTANT_NAME`.
 - **Depends on**: nothing (Node `fs`/`crypto` only). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/prompts`
