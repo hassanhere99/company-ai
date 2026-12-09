@@ -11,6 +11,7 @@ export type AppEnv = {
     logger: Logger;
     userId?: string;
     userName?: string;
+    userEmail?: string;
     userRoles?: string[];
   };
 };

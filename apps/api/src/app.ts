@@ -81,6 +81,7 @@ export function createApp(config: Config, logger: Logger) {
     createIdentityMiddleware({
       devUserId: config.DEV_USER_ID,
       devUserName: config.DEV_USER_NAME,
+      devUserEmail: config.DEV_USER_EMAIL,
       devUserRoles: config.DEV_USER_ROLES,
     }),
   );

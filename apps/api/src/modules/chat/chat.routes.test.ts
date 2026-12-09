@@ -47,6 +47,7 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
     createIdentityMiddleware({
       devUserId: userId,
       devUserName: 'Sara Khan',
+      devUserEmail: 'sara.khan@acme.test',
       devUserRoles: ['employee'],
     }),
   );

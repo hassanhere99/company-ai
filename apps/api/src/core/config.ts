@@ -7,6 +7,15 @@ import { z } from 'zod';
  */
 export const CONTEXT_SAFETY_MARGIN = 0.85;
 
+/** `name` becomes the prefix of the tool names the model sees, so it must be a plain word. */
+const McpServerSchema = z.object({
+  name: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,31}$/, 'name must be lower-case letters, digits, - or _'),
+  url: z.url(),
+});
+export type McpServerConfig = z.infer<typeof McpServerSchema>;
+
 const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -46,6 +55,15 @@ const EnvSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(RoleSchema).min(1)),
+    /**
+     * Work email of the placeholder user. The MCP servers identify a person by it (the API sends it
+     * as `X-User-Email`), so it must match a seeded employee. Lower-cased and validated here, the
+     * trust boundary, so it is safe to put in a header.
+     */
+    DEV_USER_EMAIL: z
+      .email()
+      .transform((e) => e.toLowerCase())
+      .default('dev.user@acme.test'),
     /** Display name of the placeholder user; the system prompt greets them by it. */
     DEV_USER_NAME: z.string().min(1).default('Dev User'),
     /** The company the assistant works for. Fills `{{company}}` in the system prompt. */
@@ -83,10 +101,56 @@ const EnvSchema = z
     RAG_CHUNK_TOKENS: z.coerce.number().int().min(50).max(1000).default(500),
     /** Share of a chunk repeated at the start of the next one (same section only). */
     RAG_CHUNK_OVERLAP: z.coerce.number().min(0).max(0.5).default(0.15),
+    /**
+     * The MCP tool servers, as JSON: `[{"name":"hr","url":"http://localhost:3101/mcp"}]`. Tools are
+     * shown to the model as `<name>.<tool>`. Empty (the default) means no tools at all.
+     */
+    MCP_SERVERS: z
+      .string()
+      .default('[]')
+      .transform((raw, ctx) => {
+        try {
+          return JSON.parse(raw) as unknown;
+        } catch {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'must be valid JSON, e.g. [{"name":"hr","url":"http://localhost:3101/mcp"}]',
+          });
+          return z.NEVER;
+        }
+      })
+      .pipe(z.array(McpServerSchema))
+      .refine(
+        (servers) => new Set(servers.map((s) => s.name)).size === servers.length,
+        'server names must be unique',
+      ),
+    /**
+     * Shared secret the API sends to the MCP servers (`Authorization: Bearer`). INSECURE
+     * PLACEHOLDER until layer 5, which forwards the user's own OAuth token instead.
+     */
+    MCP_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** How many model calls one question may use while it keeps asking for tools. */
+    TOOL_MAX_ITERATIONS: z.coerce.number().int().min(1).max(10).default(5),
+    /** Longest one tool call may take; slower ones are cut off and the model is told. */
+    TOOL_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    /** Tool output sent to the model is cut to this many characters (with a marker). */
+    TOOL_OUTPUT_MAX_CHARS: z.coerce.number().int().min(200).default(4000),
+    /** How long a human has to approve a write action. */
+    TOOL_CONFIRM_TTL_SECONDS: z.coerce.number().int().min(10).default(300),
+    /** Wait between attempts to reach an MCP server that was down. */
+    MCP_DISCOVERY_RETRY_MS: z.coerce.number().int().min(100).default(15_000),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
     WEB_DIR: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
+    if (env.MCP_SERVERS.length > 0 && !env.MCP_SERVICE_TOKEN) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MCP_SERVICE_TOKEN'],
+        message:
+          'is required when MCP_SERVERS is not empty (the MCP servers reject calls without it)',
+      });
+    }
     // Ollama silently cuts the FRONT of an oversized prompt, which would drop the system prompt.
     const room = Math.floor(
       (env.OLLAMA_NUM_CTX - env.LLM_MAX_OUTPUT_TOKENS) * CONTEXT_SAFETY_MARGIN,

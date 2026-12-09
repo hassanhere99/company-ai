@@ -64,6 +64,7 @@ function build(
     createIdentityMiddleware({
       devUserId: user,
       devUserName: 'Sara Khan',
+      devUserEmail: 'sara.khan@acme.test',
       devUserRoles: options.roles ?? ALL_ROLES,
     }),
   );
