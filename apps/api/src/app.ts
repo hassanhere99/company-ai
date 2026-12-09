@@ -1,10 +1,16 @@
+import { resolve } from 'node:path';
+import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
 import type { Config } from './core/config.js';
 import { createDb } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
+import { createChatRoutes, createChatService } from './modules/chat/index.js';
+import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
+import { createIdentityMiddleware } from './modules/identity/index.js';
+import { createLlmProvider } from './modules/llm/index.js';
 
 /**
  * Composition root. The only place where modules are constructed and wired together.
@@ -23,8 +29,16 @@ export function createApp(config: Config, logger: Logger) {
     },
   });
 
+  const conversations = createConversationsService({ db });
+  const llm = createLlmProvider(config);
+  const chat = createChatService({ llm, conversations, model: config.MODEL_SMALL });
+
   const app = createHttpApp(logger);
   app.route('/health', createHealthRoutes(health));
+  app.use('/chat/*', createIdentityMiddleware({ devUserId: config.DEV_USER_ID }));
+  app.route('/chat', createChatRoutes(chat));
+  // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
+  if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
 
   return {
     app,
