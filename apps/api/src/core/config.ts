@@ -20,6 +20,21 @@ const EnvSchema = z.object({
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   /** Placeholder identity until auth lands (layer 5): every request acts as this user. */
   DEV_USER_ID: z.string().min(1).default('dev-user'),
+  /** Display name of the placeholder user; the system prompt greets them by it. */
+  DEV_USER_NAME: z.string().min(1).default('Dev User'),
+  /** The company the assistant works for. Fills `{{company}}` in the system prompt. */
+  COMPANY_NAME: z.string().min(1).default('Acme'),
+  /** The assistant's own name. Fills `{{assistantName}}` in the system prompt. */
+  ASSISTANT_NAME: z.string().min(1).default('Acme Assistant'),
+  /** Which `system.<version>.md` template is active. Letters, digits, dot, dash, underscore. */
+  SYSTEM_PROMPT_VERSION: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'must be a plain version name such as v1')
+    .default('v1'),
+  /** Folder holding the prompt templates, relative to where the API runs (apps/api). */
+  PROMPTS_DIR: z.string().min(1).default('src/modules/prompts/templates'),
+  /** Estimated tokens allowed for system prompt plus history plus the new message. */
+  CONTEXT_BUDGET_TOKENS: z.coerce.number().int().positive().default(6000),
   /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
   WEB_DIR: z.string().min(1).optional(),
 });

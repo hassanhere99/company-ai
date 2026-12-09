@@ -46,7 +46,13 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
       const disconnect = new AbortController();
       const signal = AbortSignal.any([disconnect.signal, c.req.raw.signal]);
 
-      const turn = await service.start({ userId: user.id, request: parsed.data, signal, logger });
+      const turn = await service.start({
+        userId: user.id,
+        userName: user.name,
+        request: parsed.data,
+        signal,
+        logger,
+      });
 
       c.header('X-Conversation-Id', turn.conversationId); // known even if the stream breaks
       c.header('X-Accel-Buffering', 'no'); // keep reverse proxies from buffering the stream

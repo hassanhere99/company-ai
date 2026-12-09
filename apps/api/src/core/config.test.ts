@@ -39,3 +39,28 @@ describe('loadConfig', () => {
     }
   });
 });
+
+describe('loadConfig: prompt settings', () => {
+  it('defaults to prompt v1 and a 6000 token budget', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      SYSTEM_PROMPT_VERSION: 'v1',
+      CONTEXT_BUDGET_TOKENS: 6000,
+      COMPANY_NAME: 'Acme',
+    });
+  });
+
+  it.each(['../secrets', 'v1/../../x', '', 'a b'])(
+    'rejects %j as a prompt version (it becomes part of a file name)',
+    (version) => {
+      expect(() => loadConfig({ ...valid, SYSTEM_PROMPT_VERSION: version })).toThrow(
+        /SYSTEM_PROMPT_VERSION/,
+      );
+    },
+  );
+
+  it.each(['0', '-5', 'many'])('rejects CONTEXT_BUDGET_TOKENS=%s', (budget) => {
+    expect(() => loadConfig({ ...valid, CONTEXT_BUDGET_TOKENS: budget })).toThrow(
+      /CONTEXT_BUDGET_TOKENS/,
+    );
+  });
+});

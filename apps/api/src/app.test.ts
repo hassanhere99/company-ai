@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SseEventSchema } from '@company-ai/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../test/test-env.js';
@@ -18,6 +19,7 @@ const config = loadConfig({
   REDIS_URL: TEST_REDIS_URL,
   LLM_PROVIDER: 'fake',
   DEV_USER_ID: 'app-test-user',
+  PROMPTS_DIR: fileURLToPath(new URL('./modules/prompts/templates', import.meta.url)),
   WEB_DIR: webDir,
 });
 const api = createApp(config, createLogger(config));
@@ -47,6 +49,12 @@ describe('composition root', () => {
     expect(last).toContain('event: done');
     const data = JSON.parse(last.split('\n')[1]?.slice(6) ?? '{}') as unknown;
     expect(SseEventSchema.safeParse({ event: 'done', data }).success).toBe(true);
+  });
+
+  it('refuses to start when the active prompt template is missing', () => {
+    expect(() =>
+      createApp({ ...config, SYSTEM_PROMPT_VERSION: 'v404' }, createLogger(config)),
+    ).toThrow(/system\.v404\.md/);
   });
 
   it('does not serve static files when WEB_DIR is unset', async () => {
