@@ -16,6 +16,7 @@ One interface for "something that answers", with a real and a fake implementatio
   `failWith` / `failAfterTokens` script failures, `reply` may be a function of the request (to
   script a model that reads its system prompt), `.calls` records what the model was given.
 - **Config**: `LLM_PROVIDER` (`ollama`|`fake`), `OLLAMA_URL`, `MODEL_SMALL`, `MODEL_BIG`,
-  `LLM_TIMEOUT_MS`.
+  `LLM_TIMEOUT_MS`, `OLLAMA_NUM_CTX` and `LLM_MAX_OUTPUT_TOKENS` (sent as `options.num_ctx` /
+  `num_predict` on every chat; without them Ollama silently truncates the front of long prompts).
 - **Depends on**: `@company-ai/contracts` (the `Usage` type). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/llm` (Ollama against a mocked `fetch`).

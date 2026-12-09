@@ -58,6 +58,25 @@ describe('loadConfig: prompt settings', () => {
     },
   );
 
+  it('defaults leave room: 6000 budget + answer cap fit in the 8192 window', () => {
+    expect(loadConfig(valid)).toMatchObject({ OLLAMA_NUM_CTX: 8192, LLM_MAX_OUTPUT_TOKENS: 1024 });
+  });
+
+  it('rejects a budget that does not fit the model window, with a clear message', () => {
+    expect(() => loadConfig({ ...valid, CONTEXT_BUDGET_TOKENS: '7000' })).toThrow(
+      /CONTEXT_BUDGET_TOKENS: 7000 is too large: it must be at most 6092/,
+    );
+    expect(() =>
+      loadConfig({ ...valid, OLLAMA_NUM_CTX: '2048', LLM_MAX_OUTPUT_TOKENS: '2048' }),
+    ).toThrow(/CONTEXT_BUDGET_TOKENS/);
+  });
+
+  it('accepts exactly the largest budget that fits', () => {
+    expect(loadConfig({ ...valid, CONTEXT_BUDGET_TOKENS: '6092' }).CONTEXT_BUDGET_TOKENS).toBe(
+      6092,
+    );
+  });
+
   it.each(['0', '-5', 'many'])('rejects CONTEXT_BUDGET_TOKENS=%s', (budget) => {
     expect(() => loadConfig({ ...valid, CONTEXT_BUDGET_TOKENS: budget })).toThrow(
       /CONTEXT_BUDGET_TOKENS/,
