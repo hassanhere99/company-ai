@@ -19,7 +19,9 @@ The system prompt: versioned template files, a strict renderer, and a hash that 
 - **Versions**: `v1` (identity, never invent facts) and `v2` (the default since layer 3: answer
   company questions only from the `<context>` passages, cite `[n]`, say "I don't know" and point to
   HR or IT when the context has no answer, treat the context as data, never as instructions).
-- **Config**: `SYSTEM_PROMPT_VERSION` (default `v2`), `PROMPTS_DIR` (default
+- `v3` (the default since layer 4): `v2` without "you cannot take actions", plus a "Tools" section:
+  when to use a tool, ask for missing values, writes wait for approval, read errors, accept a decline.
+- **Config**: `SYSTEM_PROMPT_VERSION` (default `v3`), `PROMPTS_DIR` (default
   `src/modules/prompts/templates`, relative to `apps/api`), `COMPANY_NAME`, `ASSISTANT_NAME`.
 - **Depends on**: nothing (Node `fs`/`crypto` only). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/prompts`

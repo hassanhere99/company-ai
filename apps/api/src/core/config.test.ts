@@ -41,9 +41,9 @@ describe('loadConfig', () => {
 });
 
 describe('loadConfig: prompt settings', () => {
-  it('defaults to prompt v2 and a 6000 token budget', () => {
+  it('defaults to prompt v3 and a 6000 token budget', () => {
     expect(loadConfig(valid)).toMatchObject({
-      SYSTEM_PROMPT_VERSION: 'v2',
+      SYSTEM_PROMPT_VERSION: 'v3',
       CONTEXT_BUDGET_TOKENS: 6000,
       COMPANY_NAME: 'Acme',
     });

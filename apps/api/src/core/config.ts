@@ -74,7 +74,7 @@ const EnvSchema = z
     SYSTEM_PROMPT_VERSION: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'must be a plain version name such as v1')
-      .default('v2'),
+      .default('v3'),
     /** Folder holding the prompt templates, relative to where the API runs (apps/api). */
     PROMPTS_DIR: z.string().min(1).default('src/modules/prompts/templates'),
     /** Estimated tokens allowed for system prompt plus history plus the new message. */
