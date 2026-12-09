@@ -1,0 +1,19 @@
+{
+  "name": "@company-ai/integration",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@company-ai/api": "workspace:*",
+    "@company-ai/contracts": "workspace:*",
+    "@company-ai/mcp-hr": "workspace:*",
+    "@company-ai/mcp-jira": "workspace:*",
+    "@company-ai/mcp-kit": "workspace:*",
+    "@company-ai/mcp-slack": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.0"
+  }
+}

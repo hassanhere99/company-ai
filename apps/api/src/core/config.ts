@@ -136,7 +136,7 @@ const EnvSchema = z
     /** Tool output sent to the model is cut to this many characters (with a marker). */
     TOOL_OUTPUT_MAX_CHARS: z.coerce.number().int().min(200).default(4000),
     /** How long a human has to approve a write action. */
-    TOOL_CONFIRM_TTL_SECONDS: z.coerce.number().int().min(10).default(300),
+    TOOL_CONFIRM_TTL_SECONDS: z.coerce.number().int().min(1).default(300),
     /** Wait between attempts to reach an MCP server that was down. */
     MCP_DISCOVERY_RETRY_MS: z.coerce.number().int().min(100).default(15_000),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */

@@ -8,12 +8,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --filter @company-ai/api dev",
+    "dev": "pnpm --parallel --filter @company-ai/api --filter @company-ai/mcp-hr --filter @company-ai/mcp-jira --filter @company-ai/mcp-slack dev",
     "build": "pnpm -r build",
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "depcheck": "depcruise apps packages --config .dependency-cruiser.cjs",
+    "depcheck": "depcruise apps packages integration --config .dependency-cruiser.cjs",
     "format": "prettier --write .",
     "db:generate": "pnpm --filter @company-ai/api db:generate",
     "db:migrate": "pnpm --filter @company-ai/api db:migrate",

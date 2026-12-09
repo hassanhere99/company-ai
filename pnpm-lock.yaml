@@ -172,6 +172,33 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
 
+  integration:
+    devDependencies:
+      '@company-ai/api':
+        specifier: workspace:*
+        version: link:../apps/api
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+      '@company-ai/mcp-hr':
+        specifier: workspace:*
+        version: link:../apps/mcp-hr
+      '@company-ai/mcp-jira':
+        specifier: workspace:*
+        version: link:../apps/mcp-jira
+      '@company-ai/mcp-kit':
+        specifier: workspace:*
+        version: link:../packages/mcp-kit
+      '@company-ai/mcp-slack':
+        specifier: workspace:*
+        version: link:../apps/mcp-slack
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(postgres@4.3.0)
+      hono:
+        specifier: ^5.0.0
+        version: 5.0.0
+
   packages/contracts:
     dependencies:
       zod:

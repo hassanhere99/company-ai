@@ -23,6 +23,22 @@ module.exports = {
       },
     },
     {
+      name: 'apps-are-independent',
+      comment:
+        'Each app is its own deployable and owns its data: an app never imports another app. They ' +
+        'share only packages/ (contracts, mcp-kit). Only integration/ (black-box tests) may import apps.',
+      severity: 'error',
+      from: { path: '^apps/([^/]+)/' },
+      to: { path: '^apps/(?!$1/)[^/]+/' },
+    },
+    {
+      name: 'packages-must-not-import-apps',
+      comment: 'packages/ is the shared layer below the apps: it never imports them.',
+      severity: 'error',
+      from: { path: '^packages/' },
+      to: { path: '^(apps|integration)/' },
+    },
+    {
       name: 'core-must-not-import-modules',
       comment:
         'Rule 3: direction is modules -> core, never the reverse. core stays free of business logic.',
