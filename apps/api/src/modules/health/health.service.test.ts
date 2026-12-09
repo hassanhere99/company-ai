@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../../../test/test-env.js';
 import { createDb } from '../../core/db.js';
 import { createHttpApp } from '../../core/http.js';
@@ -92,6 +92,11 @@ describe('health HTTP routes', () => {
 describe('health against real Postgres and Redis', () => {
   const { db, close } = createDb(TEST_DATABASE_URL);
   const redis = createRedis(TEST_REDIS_URL);
+  // The client connects in the background and, with the offline queue off, a command sent before
+  // it is ready fails at once. Wait for it, or the test is a race against the TCP handshake.
+  beforeAll(async () => {
+    if (redis.status !== 'ready') await new Promise((resolve) => redis.once('ready', resolve));
+  });
   afterAll(async () => {
     redis.disconnect();
     await close();
