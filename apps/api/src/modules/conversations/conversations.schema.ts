@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   index,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -10,7 +11,9 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-export const messageRole = pgEnum('message_role', ['user', 'assistant']);
+import type { StoredToolCall } from './conversations.types.js';
+
+export const messageRole = pgEnum('message_role', ['user', 'assistant', 'tool']);
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -44,6 +47,12 @@ export const messages = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
+    /** On an assistant message that asked for tools: `[{ id, name, arguments }]`. */
+    toolCalls: jsonb('tool_calls').$type<StoredToolCall[]>(),
+    /** On a tool message: the id of the call it answers. */
+    toolCallId: text('tool_call_id'),
+    /** On a tool message: the tool that produced the content. */
+    toolName: text('tool_name'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('messages_conversation_seq_idx').on(t.conversationId, t.seq)],
