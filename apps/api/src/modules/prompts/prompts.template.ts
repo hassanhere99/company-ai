@@ -11,6 +11,40 @@ export class PromptTemplateError extends Error {
   }
 }
 
+export const MAX_VALUE_LENGTH = 100;
+
+// Control characters (tab included; line breaks are rejected before this runs) and Unicode line
+// and paragraph separators.
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const STRIPPED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const LINE_BREAK = /[\r\n\u2028\u2029\u0085]/;
+
+/**
+ * A value ends up inside the system prompt, and some values (the user's name) come from outside.
+ * So a value must be one short line of plain text. Anything that could start a new instruction
+ * (a line break, template braces, too much text) is rejected rather than quietly repaired.
+ */
+function cleanValue(name: string, value: unknown): string {
+  if (typeof value !== 'string')
+    throw new PromptTemplateError(`Prompt variable "${name}" is missing`);
+  if (LINE_BREAK.test(value)) {
+    throw new PromptTemplateError(
+      `Prompt variable "${name}" must be a single line (found a line break)`,
+    );
+  }
+  if (value.includes('{{') || value.includes('}}')) {
+    throw new PromptTemplateError(`Prompt variable "${name}" must not contain {{ or }}`);
+  }
+  const cleaned = value.replace(STRIPPED, '').trim();
+  if (cleaned === '') throw new PromptTemplateError(`Prompt variable "${name}" is empty`);
+  if (cleaned.length > MAX_VALUE_LENGTH) {
+    throw new PromptTemplateError(
+      `Prompt variable "${name}" is too long (${cleaned.length} characters, max ${MAX_VALUE_LENGTH})`,
+    );
+  }
+  return cleaned;
+}
+
 export interface ParsedTemplate {
   hash: string;
   /** Fill the placeholders. Throws if a variable is missing, empty or not part of the template. */
@@ -46,16 +80,12 @@ export function parseTemplate(source: string, name: string): ParsedTemplate {
       for (const key of given) {
         if (!KNOWN.has(key)) throw new PromptTemplateError(`Unknown prompt variable "${key}"`);
       }
-      for (const key of PROMPT_VARIABLES) {
-        const value = vars[key] as string | undefined; // callers outside TS may omit it
-        if (typeof value !== 'string' || value.trim() === '') {
-          throw new PromptTemplateError(`Prompt variable "${key}" is missing or empty`);
-        }
-      }
-      // One pass: values are inserted as-is, so a value containing "{{x}}" is not re-expanded.
+      const clean = {} as PromptVars;
+      for (const key of PROMPT_VARIABLES) clean[key] = cleanValue(key, vars[key]);
+      // One pass over the template, so nothing inside a value is ever expanded again.
       return source.replace(
         PLACEHOLDER,
-        (_m, name: string) => vars[name.trim() as keyof PromptVars],
+        (_m, name: string) => clean[name.trim() as keyof PromptVars],
       );
     },
   };

@@ -11,6 +11,9 @@ The system prompt: versioned template files, a strict renderer, and a hash that 
 - **Strict**: `{{name}}` placeholders only. An unknown variable in the template, a stray brace, an
   empty file, or a missing/empty/extra variable at render time throws. The file is read and checked
   once, when the service is built, so a missing file stops the API at startup.
+- **Values are one short line**: at most 100 characters, control characters stripped, and a value
+  with a line break, `{{` or `}}` is rejected (error names the variable). `{{userName}}` will come
+  from identity claims in layer 5, so it is untrusted.
 - **Hash**: sha256 of the template file, not of the rendered text. One hash = one prompt version,
   for every user and every day.
 - **Config**: `SYSTEM_PROMPT_VERSION` (default `v1`), `PROMPTS_DIR` (default
