@@ -116,6 +116,51 @@ describe('OllamaProvider.chat', () => {
     });
   });
 
+  it('sends tools, the assistant tool call and the tool result in the Ollama shape', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(streamResponse([doneLine])));
+    await collect(
+      provider(fetchMock).chat({
+        model: 'qwen2.5:7b',
+        tools: [{ name: 'hr.get_salary', description: 'd', parameters: { type: 'object' } }],
+        messages: [
+          { role: 'user', content: 'salary?' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [
+              { id: 'call_1', name: 'hr.get_salary', arguments: { employeeEmail: 'a@b.c' } },
+            ],
+          },
+          {
+            role: 'tool',
+            content: '{"monthlyAmount":1}',
+            toolCallId: 'call_1',
+            toolName: 'hr.get_salary',
+          },
+        ],
+      }),
+    );
+    const body = sentBody(fetchMock.mock.calls[0]?.[1]) as {
+      tools: unknown[];
+      messages: Record<string, unknown>[];
+    };
+    expect(body.tools).toEqual([
+      {
+        type: 'function',
+        function: { name: 'hr.get_salary', description: 'd', parameters: { type: 'object' } },
+      },
+    ]);
+    expect(body.messages[1]).toMatchObject({
+      role: 'assistant',
+      tool_calls: [{ function: { name: 'hr.get_salary', arguments: { employeeEmail: 'a@b.c' } } }],
+    });
+    expect(body.messages[2]).toEqual({
+      role: 'tool',
+      content: '{"monthlyAmount":1}',
+      tool_name: 'hr.get_salary',
+    });
+  });
+
   it('aborts mid-stream: yields what arrived, then throws LLMAbortedError', async () => {
     const controller = new AbortController();
     const fetchMock = vi.fn<typeof fetch>((_url, init) =>

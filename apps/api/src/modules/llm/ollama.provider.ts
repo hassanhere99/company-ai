@@ -46,6 +46,7 @@ function toOllamaMessage(m: Msg) {
   return {
     role: m.role,
     content: m.content,
+    ...(m.role === 'tool' && m.toolName ? { tool_name: m.toolName } : {}),
     ...(m.toolCalls
       ? {
           tool_calls: m.toolCalls.map((c) => ({

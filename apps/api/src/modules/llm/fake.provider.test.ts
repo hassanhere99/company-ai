@@ -131,4 +131,49 @@ describe('FakeProvider', () => {
       expect(Math.hypot(...(v ?? []))).toBeCloseTo(1, 10);
     });
   });
+
+  describe('scripted tool calls', () => {
+    const call = { name: 'hr.get_leave_balance', arguments: {} };
+    const toolResult = {
+      role: 'tool' as const,
+      content: '{"annual":3}',
+      toolCallId: 'call_fake_1',
+    };
+
+    it('calls the tool first, then answers once the tool result is in the conversation', async () => {
+      const fake = createFakeProvider({
+        rules: [
+          {
+            when: 'leaves',
+            toolCalls: [call],
+            reply: (req) => `You have ${req.messages.at(-1)?.content}`,
+          },
+        ],
+      });
+      const first = await collect(fake.chat({ model: 'm', messages: [user('meri leaves?')] }));
+      expect(first).toEqual([
+        { type: 'tool_call', call: { id: 'call_fake_1', ...call } },
+        { type: 'done', usage: expect.anything() as unknown },
+      ]);
+
+      const second = await collect(
+        fake.chat({ model: 'm', messages: [user('meri leaves?'), toolResult] }),
+      );
+      expect(second.flatMap((c) => (c.type === 'text' ? [c.delta] : [])).join('')).toBe(
+        'You have {"annual":3}',
+      );
+    });
+
+    it('lets a function decide on every call, e.g. to retry after an error or never stop', async () => {
+      const fake = createFakeProvider({
+        rules: [{ when: 'loop', toolCalls: () => [call], reply: 'unreachable' }],
+      });
+      for (let i = 0; i < 3; i++) {
+        const chunks = await collect(
+          fake.chat({ model: 'm', messages: [user('loop'), ...(i ? [toolResult] : [])] }),
+        );
+        expect(chunks[0]?.type).toBe('tool_call');
+      }
+    });
+  });
 });

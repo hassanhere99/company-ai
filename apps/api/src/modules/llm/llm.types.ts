@@ -22,6 +22,8 @@ export interface Msg {
   toolCalls?: ToolCall[];
   /** Set on tool messages: which call this answers. */
   toolCallId?: string;
+  /** Set on tool messages: the tool that produced the content. Ollama wants it as `tool_name`. */
+  toolName?: string;
 }
 
 export interface ChatRequest {

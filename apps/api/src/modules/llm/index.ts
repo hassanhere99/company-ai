@@ -1,4 +1,9 @@
-export { createFakeProvider, type FakeProvider, type FakeRule } from './fake.provider.js';
+export {
+  createFakeProvider,
+  type FakeProvider,
+  type FakeRule,
+  type FakeToolCall,
+} from './fake.provider.js';
 export { createOllamaProvider, type OllamaProviderOptions } from './ollama.provider.js';
 export { createLlmProvider, type LlmConfig } from './llm.factory.js';
 export {
