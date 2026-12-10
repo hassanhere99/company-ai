@@ -40,6 +40,8 @@ function provider(fetchImpl: typeof fetch, timeoutMs = 5000): LLMProvider {
   return createOllamaProvider({
     baseUrl: 'http://ollama.test:11434/',
     timeoutMs,
+    numCtx: 8192,
+    maxOutputTokens: 1024,
     fetch: fetchImpl,
   });
 }
@@ -69,6 +71,7 @@ describe('OllamaProvider.chat', () => {
     expect(sentBody(init)).toEqual({
       model: 'qwen2.5:1.5b',
       stream: true,
+      options: { num_ctx: 8192, num_predict: 1024 },
       messages: [{ role: 'user', content: 'hi' }],
     });
   });

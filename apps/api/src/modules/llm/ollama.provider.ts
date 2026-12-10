@@ -13,6 +13,11 @@ export interface OllamaProviderOptions {
   baseUrl: string;
   /** Upper bound for one whole request, including streaming the answer. */
   timeoutMs: number;
+  /** Sent as `options.num_ctx` on every chat. Without it Ollama uses a small default and silently
+   * cuts the start of a long prompt, which is where the system prompt sits. */
+  numCtx: number;
+  /** Sent as `options.num_predict`: the most tokens the model may generate. */
+  maxOutputTokens: number;
   /** Injectable for tests; defaults to the global fetch. */
   fetch?: typeof fetch;
 }
@@ -92,6 +97,7 @@ export function createOllamaProvider(options: OllamaProviderOptions): LLMProvide
     const body = {
       model: req.model,
       stream: true,
+      options: { num_ctx: options.numCtx, num_predict: options.maxOutputTokens },
       messages: req.messages.map(toOllamaMessage),
       ...(req.tools?.length
         ? {

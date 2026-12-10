@@ -44,13 +44,14 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 
 ## Module map
 
-| Module          | Purpose                                                                                          | Tables                      |
-| --------------- | ------------------------------------------------------------------------------------------------ | --------------------------- |
-| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape. | none                        |
-| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.      | none                        |
-| `conversations` | Conversations and their messages; create, append, load history; per-user ownership.              | `conversations`, `messages` |
-| `identity`      | Who is calling. Placeholder (`DEV_USER_ID`) until layer 5; use `getCurrentUser(c)`.              | none                        |
-| `chat`          | `POST /chat`: validate, persist, stream the model's answer as SSE, abort on disconnect.          | none                        |
+| Module          | Purpose                                                                                                           | Tables                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB + Redis). Reference for the module shape.                  | none                        |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                       | none                        |
+| `conversations` | Conversations and their messages (with prompt version/hash on answers); per-user ownership.                       | `conversations`, `messages` |
+| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template. | none                        |
+| `identity`      | Who is calling. Placeholder (`DEV_USER_ID`) until layer 5; use `getCurrentUser(c)`.                               | none                        |
+| `chat`          | `POST /chat`: validate, persist, add system prompt, fit history to the token budget, stream SSE.                  | none                        |
 
 Update this table whenever you add a module.
 

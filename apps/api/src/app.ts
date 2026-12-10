@@ -11,6 +11,7 @@ import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
 import { createIdentityMiddleware } from './modules/identity/index.js';
 import { createLlmProvider } from './modules/llm/index.js';
+import { createPromptsService } from './modules/prompts/index.js';
 
 /**
  * Composition root. The only place where modules are constructed and wired together.
@@ -31,11 +32,26 @@ export function createApp(config: Config, logger: Logger) {
 
   const conversations = createConversationsService({ db });
   const llm = createLlmProvider(config);
-  const chat = createChatService({ llm, conversations, model: config.MODEL_SMALL });
+  // Reads and validates the template now: a missing or broken file stops startup.
+  const prompts = createPromptsService({
+    dir: resolve(config.PROMPTS_DIR),
+    version: config.SYSTEM_PROMPT_VERSION,
+  });
+  const chat = createChatService({
+    llm,
+    conversations,
+    model: config.MODEL_SMALL,
+    prompts,
+    persona: { company: config.COMPANY_NAME, assistantName: config.ASSISTANT_NAME },
+    contextBudgetTokens: config.CONTEXT_BUDGET_TOKENS,
+  });
 
   const app = createHttpApp(logger);
   app.route('/health', createHealthRoutes(health));
-  app.use('/chat/*', createIdentityMiddleware({ devUserId: config.DEV_USER_ID }));
+  app.use(
+    '/chat/*',
+    createIdentityMiddleware({ devUserId: config.DEV_USER_ID, devUserName: config.DEV_USER_NAME }),
+  );
   app.route('/chat', createChatRoutes(chat));
   // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
   if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));

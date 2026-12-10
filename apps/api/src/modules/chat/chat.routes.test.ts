@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ApiErrorSchema, SseEventSchema, type SseEvent } from '@company-ai/contracts';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL } from '../../../test/test-env.js';
 import { createDb } from '../../core/db.js';
@@ -14,8 +18,10 @@ import {
   OllamaUnreachableError,
   type FakeProvider,
   type FakeRule,
+  type ChatRequest,
   type LLMProvider,
 } from '../llm/index.js';
+import { createPromptsService, type PromptsService } from '../prompts/index.js';
 import { createChatRoutes, createChatService } from './index.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
@@ -23,15 +29,37 @@ const conversations = createConversationsService({ db });
 const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
 afterAll(close);
 
-function buildApp(llm: LLMProvider, userId: string) {
+const templatesDir = fileURLToPath(new URL('../prompts/templates', import.meta.url));
+const realPrompts = createPromptsService({ dir: templatesDir, version: 'v1' });
+
+interface BuildOptions {
+  prompts?: PromptsService;
+  contextBudgetTokens?: number;
+}
+
+function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) {
   const app = createHttpApp(logger);
-  app.use('/chat/*', createIdentityMiddleware({ devUserId: userId }));
+  app.use('/chat/*', createIdentityMiddleware({ devUserId: userId, devUserName: 'Sara Khan' }));
   app.route(
     '/chat',
-    createChatRoutes(createChatService({ llm, conversations, model: 'test-model' })),
+    createChatRoutes(
+      createChatService({
+        llm,
+        conversations,
+        model: 'test-model',
+        prompts: options.prompts ?? realPrompts,
+        persona: { company: 'Acme', assistantName: 'Acme Assistant' },
+        contextBudgetTokens: options.contextBudgetTokens ?? 6000,
+        now: () => new Date('2026-12-10T09:30:00Z'),
+      }),
+    ),
   );
   return app;
 }
+
+/** What the model was sent, minus the system message (which has its own tests). */
+const withoutSystem = (call: ChatRequest | undefined) =>
+  (call?.messages ?? []).filter((m) => m.role !== 'system').map((m) => [m.role, m.content]);
 
 const newUser = () => `user-${randomUUID()}`;
 
@@ -104,7 +132,8 @@ describe('POST /chat: happy path', () => {
     expect(events.filter((e) => e.event === 'done')).toHaveLength(1);
 
     const done = doneOf(events);
-    expect(done.usage).toEqual({ promptTokens: 6, completionTokens: 4 });
+    expect(done.usage.completionTokens).toBe(4);
+    expect(done.usage.promptTokens).toBeGreaterThan(100); // the system prompt is counted too
 
     const history = await conversations.loadHistory(user, done.conversationId);
     expect(history.map((m) => [m.role, m.content, m.interrupted])).toEqual([
@@ -126,7 +155,8 @@ describe('POST /chat: happy path', () => {
 
     expect(second.conversationId).toBe(first.conversationId);
     expect(fake.calls[1]?.model).toBe('test-model');
-    expect(fake.calls[1]?.messages.map((m) => [m.role, m.content])).toEqual([
+    expect(fake.calls[1]?.messages[0]?.role).toBe('system');
+    expect(withoutSystem(fake.calls[1])).toEqual([
       ['user', 'one'],
       ['assistant', 'Fake reply to: one'],
       ['user', 'two'],
@@ -334,28 +364,172 @@ describe('POST /chat: client disconnect', () => {
   });
 });
 
-describe('known limit of layer 1: the model has no company identity', () => {
-  it('"Tum kaun ho?" gets a generic answer, because nothing tells the model it is Acme\'s assistant', async () => {
-    const user = newUser();
-    // A real small model, given only this question, answers like this. The fake scripts that answer.
-    const fake = fakeWith({
-      when: 'kaun ho',
-      reply:
-        'Main ek AI language model hoon. Mujhe kisi company ke baare mein koi jaankari nahi hai.',
-    });
-    const events = await chatEvents(buildApp(fake, user), { message: 'Tum kaun ho?' });
+describe('layer 2: the model is told who it is', () => {
+  /** Scripts a model that behaves as its system prompt says. A real small model does so too. */
+  const modelThatFollowsItsSystemPrompt: FakeRule = {
+    when: 'kaun ho',
+    reply: (req) => {
+      const system = req.messages.find((m) => m.role === 'system')?.content ?? '';
+      return /Acme/.test(system)
+        ? 'Main Acme Assistant hoon, Acme ke staff ka internal assistant.'
+        : 'Main ek AI language model hoon. Mujhe kisi company ke baare mein koi jaankari nahi hai.';
+    },
+  };
+
+  it('"Tum kaun ho?" now reaches the model with a system message naming Acme', async () => {
+    const fake = fakeWith(modelThatFollowsItsSystemPrompt);
+    const events = await chatEvents(buildApp(fake, newUser()), { message: 'Tum kaun ho?' });
+
+    const sent = fake.calls[0]?.messages ?? [];
+    expect(sent.map((m) => m.role)).toEqual(['system', 'user']); // system first, then the question
+    expect(sent[0]?.content).toContain('Acme');
+    expect(sent[0]?.content).toContain('Acme Assistant');
+    expect(sent[1]).toEqual({ role: 'user', content: 'Tum kaun ho?' });
 
     const answer = events
       .filter((e) => e.event === 'token')
       .map((e) => e.data.text)
       .join('');
-    expect(answer).not.toMatch(/acme/i);
+    expect(answer).toMatch(/Acme/);
+    expect(answer).not.toMatch(/language model/);
+  });
 
-    // The cause: the only thing the model was given is the user's own words.
-    const sent = fake.calls[0]?.messages ?? [];
-    expect(sent).toEqual([{ role: 'user', content: 'Tum kaun ho?' }]);
-    expect(sent.some((m) => m.role === 'system')).toBe(false);
-    expect(JSON.stringify(sent)).not.toMatch(/acme/i);
-    // Layer 2 fixes this with a system prompt; flip these assertions there.
+  it("puts the user's name and today's date in the system message", async () => {
+    const fake = createFakeProvider();
+    await chatEvents(buildApp(fake, newUser()), { message: 'hi' });
+    const system = fake.calls[0]?.messages[0]?.content ?? '';
+    expect(system).toContain('Sara Khan');
+    expect(system).toContain('2026-12-10');
+    expect(system).not.toMatch(/\{\{/);
+  });
+
+  it('sends a fresh system message every turn but never stores it as history', async () => {
+    const user = newUser();
+    const fake = createFakeProvider();
+    const app = buildApp(fake, user);
+    const first = doneOf(await chatEvents(app, { message: 'one' }));
+    await chatEvents(app, { message: 'two', conversationId: first.conversationId });
+
+    expect(fake.calls[1]?.messages.filter((m) => m.role === 'system')).toHaveLength(1);
+    const history = await conversations.loadHistory(user, first.conversationId);
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+  });
+});
+
+describe('layer 2: prompt version and hash are stored on the answer', () => {
+  it('writes version and hash on the assistant message, and not on the user message', async () => {
+    const user = newUser();
+    const done = doneOf(await chatEvents(buildApp(createFakeProvider(), user), { message: 'hi' }));
+    const [question, answer] = await conversations.loadHistory(user, done.conversationId);
+
+    expect(question).toMatchObject({ role: 'user', promptVersion: null, promptHash: null });
+    expect(answer).toMatchObject({
+      role: 'assistant',
+      promptVersion: 'v1',
+      promptHash: realPrompts.hash,
+    });
+    expect(answer?.promptHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('changing the template changes the hash stored on the next answer', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'chat-prompts-'));
+    const hashes: string[] = [];
+    for (const template of ['Be helpful at {{company}}.', 'Be helpful at {{company}}!']) {
+      await writeFile(join(dir, 'system.v1.md'), template);
+      const user = newUser();
+      const app = buildApp(createFakeProvider(), user, {
+        prompts: createPromptsService({ dir, version: 'v1' }),
+      });
+      const done = doneOf(await chatEvents(app, { message: 'hi' }));
+      const answer = (await conversations.loadHistory(user, done.conversationId))[1];
+      hashes.push(answer?.promptHash ?? '');
+    }
+    expect(hashes[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashes[1]).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashes[0]).not.toBe(hashes[1]);
+  });
+
+  it('also stamps an answer that was cut short', async () => {
+    const user = newUser();
+    const fake = fakeWith({
+      when: 'x',
+      reply: 'one two three',
+      failWith: new LLMProviderError('boom'),
+      failAfterTokens: 2,
+    });
+    const res = await post(buildApp(fake, user), { message: 'x' });
+    await res.text();
+    const answer = (await conversations.loadHistory(user, conversationIdOf(res)))[1];
+    expect(answer).toMatchObject({ interrupted: true, promptHash: realPrompts.hash });
+  });
+});
+
+describe('layer 2: context budget', () => {
+  it('drops the oldest whole messages when the history does not fit, keeping the new one', async () => {
+    const user = newUser();
+    const conv = await conversations.create(user);
+    const old = 'old '.repeat(100).trim(); // about 100 tokens each
+    for (const content of [old + ' first', old + ' second', old + ' third']) {
+      await conversations.append(user, conv.id, { role: 'user', content });
+    }
+    const fake = createFakeProvider();
+    const systemTokens = Math.ceil(
+      realPrompts.render({
+        company: 'Acme',
+        assistantName: 'Acme Assistant',
+        userName: 'Sara Khan',
+        today: '2026-12-10',
+      }).text.length / 4,
+    );
+    // Room for the system prompt, the new message and roughly one old message.
+    const app = buildApp(fake, user, { contextBudgetTokens: systemTokens + 130 });
+    await chatEvents(app, { message: 'newest question', conversationId: conv.id });
+
+    const sent = withoutSystem(fake.calls[0]);
+    expect(sent).toEqual([
+      ['user', old + ' third'],
+      ['user', 'newest question'],
+    ]);
+    // Nothing is deleted from the database: only what the model sees is trimmed.
+    expect(await conversations.loadHistory(user, conv.id)).toHaveLength(5);
+  });
+
+  it('still answers when the budget is too small for anything but system + question', async () => {
+    const user = newUser();
+    const fake = createFakeProvider();
+    const events = await chatEvents(buildApp(fake, user, { contextBudgetTokens: 1 }), {
+      message: 'hello',
+    });
+    expect(events.at(-1)?.event).toBe('done');
+    expect(fake.calls[0]?.messages.map((m) => m.role)).toEqual(['system', 'user']);
+  });
+});
+
+describe('known limit of layer 2: a prompt alone does not stop hallucination (fixed by layer 3, RAG)', () => {
+  it('"Hamari leave policy kya hai?" still gets an invented policy', async () => {
+    // THE PROBLEM LAYER 3 FIXES. The system prompt says "never invent company policy" and the
+    // model is given it, but nothing in the request contains the real policy. A model cannot
+    // follow "say you don't know" reliably when it has no way to tell what it does and does not
+    // know, so it fills the gap with a confident, plausible answer. The fake is scripted to do
+    // exactly that, like a small real model often does. The point of the test is the cause:
+    // the instruction is present, the facts are not.
+    const fake = fakeWith({
+      when: 'leave policy',
+      reply: 'Hamari policy mein 30 paid leaves aur unlimited sick leave milti hain.',
+    });
+    const events = await chatEvents(buildApp(fake, newUser()), {
+      message: 'Hamari leave policy kya hai?',
+    });
+
+    const answer = events
+      .filter((e) => e.event === 'token')
+      .map((e) => e.data.text)
+      .join('');
+    expect(answer).toMatch(/30 paid leaves/); // hallucinated, and stated with confidence
+
+    const system = fake.calls[0]?.messages.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toMatch(/do NOT guess/i); // the instruction was there...
+    expect(JSON.stringify(fake.calls[0]?.messages)).not.toMatch(/\bpaid leaves?\b/i); // ...the facts were not
+    // Layer 3 retrieves the real policy text and passes it in; flip these assertions there.
   });
 });

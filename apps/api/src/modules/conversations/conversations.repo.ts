@@ -3,6 +3,17 @@ import type { Db } from '../../core/db.js';
 import { conversations, messages } from './conversations.schema.js';
 import type { Conversation, NewMessage, StoredMessage } from './conversations.types.js';
 
+const messageColumns = {
+  id: messages.id,
+  conversationId: messages.conversationId,
+  role: messages.role,
+  content: messages.content,
+  interrupted: messages.interrupted,
+  promptVersion: messages.promptVersion,
+  promptHash: messages.promptHash,
+  createdAt: messages.createdAt,
+};
+
 /** The only file that queries `conversations` and `messages`. */
 export function createConversationsRepo(db: Db) {
   return {
@@ -25,29 +36,17 @@ export function createConversationsRepo(db: Db) {
           role: message.role,
           content: message.content,
           interrupted: message.interrupted ?? false,
+          promptVersion: message.prompt?.version ?? null,
+          promptHash: message.prompt?.hash ?? null,
         })
-        .returning({
-          id: messages.id,
-          conversationId: messages.conversationId,
-          role: messages.role,
-          content: messages.content,
-          interrupted: messages.interrupted,
-          createdAt: messages.createdAt,
-        });
+        .returning(messageColumns);
       if (!row) throw new Error('insert into messages returned no row');
       return row;
     },
 
     async listMessages(conversationId: string): Promise<StoredMessage[]> {
       return db
-        .select({
-          id: messages.id,
-          conversationId: messages.conversationId,
-          role: messages.role,
-          content: messages.content,
-          interrupted: messages.interrupted,
-          createdAt: messages.createdAt,
-        })
+        .select(messageColumns)
         .from(messages)
         .where(eq(messages.conversationId, conversationId))
         .orderBy(asc(messages.seq));

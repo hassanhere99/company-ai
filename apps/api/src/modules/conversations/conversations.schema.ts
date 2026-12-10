@@ -30,6 +30,10 @@ export const messages = pgTable(
     content: text('content').notNull(),
     /** True when the answer was cut short (client left, timeout, provider failure). */
     interrupted: boolean('interrupted').notNull().default(false),
+    /** Which system prompt version produced this answer. Null on user messages. */
+    promptVersion: text('prompt_version'),
+    /** sha256 of that prompt's template, to trace an answer to the exact prompt. Null on user messages. */
+    promptHash: text('prompt_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('messages_conversation_seq_idx').on(t.conversationId, t.seq)],

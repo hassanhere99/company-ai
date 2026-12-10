@@ -105,7 +105,7 @@ The test will flip there: the system message will be present and the answer will
 ## Tradeoffs and what this layer does not solve
 
 - **Whole history every time.** Each request sends every earlier message. A long chat will
-  eventually overflow the model's context window. Layer 2 adds truncation.
+  eventually overflow the model's context window. Layer 2 adds a token budget that trims old messages.
 - **One timeout for the whole request** (`LLM_TIMEOUT_MS`, default 2 minutes), not "no data for N
   seconds". Simple, but a very long answer on a slow CPU can be cut off. Raise it if so.
 - **An empty partial answer is not saved.** If you leave before the first token, only your
