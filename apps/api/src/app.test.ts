@@ -7,6 +7,7 @@ import { startTestIssuer } from '@company-ai/oidc/testkit';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../test/test-env.js';
 import { createApp, createIngestApp } from './app.js';
+import { webConfigScript } from './app.js';
 import { loadConfig } from './core/config.js';
 import { createLogger } from './core/logger.js';
 
@@ -47,6 +48,19 @@ describe('composition root', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     expect(await res.text()).toContain('chat page');
+  });
+
+  it('serves the page its login settings from configuration at /config.js, uncached', async () => {
+    const res = await api.app.request('/config.js');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/javascript');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = await res.text();
+    expect(body.startsWith('export const config = ')).toBe(true);
+    const served = JSON.parse(
+      body.slice('export const config = '.length).replace(/;\s*$/, ''),
+    ) as unknown;
+    expect(served).toEqual({ issuer: idp.issuer, clientId: 'company-ai-web' });
   });
 
   it('does not let the static handler shadow API routes', async () => {
@@ -208,5 +222,44 @@ describe('composition root', () => {
     const bare = createApp({ ...config, WEB_DIR: undefined }, createLogger(config));
     expect((await bare.app.request('/')).status).toBe(404);
     await bare.close();
+  });
+});
+
+describe('webConfigScript', () => {
+  const decode = (script: string) =>
+    JSON.parse(script.slice('export const config = '.length).replace(/;\s*$/, '')) as unknown;
+
+  it('encodes values so that quotes, script end tags and line separators cannot break out', () => {
+    const evil = 'https://x.example/"};alert(1);//</script><script>alert(2)</script>&\u2028\u2029';
+    const script = webConfigScript(evil, 'a\'b"c');
+    expect(script).not.toContain('</script>');
+    expect(script).not.toContain('<');
+    expect(script).not.toMatch(/[\u2028\u2029]/);
+    expect(script.split('\n').filter(Boolean)).toHaveLength(1); // still one statement on one line
+    expect(decode(script)).toEqual({ issuer: evil, clientId: 'a\'b"c' });
+  });
+
+  it('falls back to the dev realm when the API runs without OIDC', () => {
+    expect(decode(webConfigScript(undefined, 'company-ai-web'))).toEqual({
+      issuer: 'http://localhost:8080/realms/acme',
+      clientId: 'company-ai-web',
+    });
+  });
+});
+
+describe('OIDC_WEB_CLIENT_ID', () => {
+  it('is validated: a client id with quotes or markup is refused at startup', () => {
+    const env = {
+      NODE_ENV: 'test',
+      DATABASE_URL: TEST_DATABASE_URL,
+      REDIS_URL: TEST_REDIS_URL,
+      AUTH_MODE: 'dev',
+    };
+    expect(() => loadConfig({ ...env, OIDC_WEB_CLIENT_ID: 'x"</script>' })).toThrow(
+      /OIDC_WEB_CLIENT_ID/,
+    );
+    expect(loadConfig({ ...env, OIDC_WEB_CLIENT_ID: 'my-web.client_1' }).OIDC_WEB_CLIENT_ID).toBe(
+      'my-web.client_1',
+    );
   });
 });

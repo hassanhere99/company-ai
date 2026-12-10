@@ -128,6 +128,23 @@ function createIdentity(config: Config, logger: Logger) {
  * Composition root. The only place where modules are constructed and wired together.
  * Every other file receives its dependencies as arguments.
  */
+/** The dev realm, used by the page when the API itself runs without OIDC (AUTH_MODE=dev). */
+const DEV_ISSUER = 'http://localhost:8080/realms/acme';
+
+/**
+ * The module the chat page imports as `./config.js`. Values are JSON-encoded, and `<`, `>`, `&` and the
+ * line separators are escaped as well, so no value can break out of the string or a surrounding script tag.
+ */
+export function webConfigScript(issuer: string | undefined, clientId: string): string {
+  const json = JSON.stringify({ issuer: issuer ?? DEV_ISSUER, clientId })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `export const config = ${json};\n`;
+}
+
 export function createApp(
   config: Config,
   logger: Logger,
@@ -278,8 +295,18 @@ export function createApp(
       }),
     ),
   );
-  // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
-  if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
+  if (config.WEB_DIR) {
+    // Where the page logs in, from configuration: no source file to edit before building an image.
+    // Not a secret (a public client). Registered before the static handler so no file can shadow it.
+    app.get('/config.js', (c) =>
+      c.body(webConfigScript(config.OIDC_ISSUER, config.OIDC_WEB_CLIENT_ID), 200, {
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+      }),
+    );
+    // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
+    app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
+  }
 
   return {
     app,

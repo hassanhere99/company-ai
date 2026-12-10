@@ -231,6 +231,11 @@ const EnvSchema = z
     RBAC_FILE: z.string().min(1).default('src/modules/auth/rbac.yaml'),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
     WEB_DIR: z.string().min(1).optional(),
+    /** The public client the chat page logs in with. Served to the page at `/config.js` with OIDC_ISSUER. */
+    OIDC_WEB_CLIENT_ID: z
+      .string()
+      .regex(/^[A-Za-z0-9._-]{1,100}$/, 'must be a plain client id such as company-ai-web')
+      .default('company-ai-web'),
     /**
      * Layer 8, tracing. OTEL_ENABLED, OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_CAPTURE_CONTENT (see
      * `@company-ai/telemetry`), plus where the Jaeger UI is, so the admin trace endpoint can link to a

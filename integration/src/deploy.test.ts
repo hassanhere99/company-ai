@@ -136,6 +136,14 @@ describe.each(DOCKERFILES)('apps/$app/Dockerfile', ({ app, text }) => {
   });
 });
 
+describe('the web page login settings', () => {
+  it('come from configuration at /config.js, not from a file someone must edit before a build', () => {
+    expect(existsSync(repo('apps/web/config.js'))).toBe(false);
+    expect(read('apps/api/src/app.ts')).toContain("app.get('/config.js'");
+    expect(read('docs/DEPLOY.md')).not.toContain('apps/web/config.js');
+  });
+});
+
 describe('the API image', () => {
   const api = DOCKERFILES[0]?.text ?? '';
   it('ships the prompt templates and the RBAC file where the config defaults look for them', () => {

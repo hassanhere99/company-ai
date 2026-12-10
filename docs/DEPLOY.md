@@ -52,7 +52,7 @@ also loads the model from disk (30 s or more).
    (composites as in the file); the clients `company-ai-web` (public, PKCE, your real redirect URI),
    `company-ai-api` (confidential, your own secret, token exchange on) and `mcp-hr`, `mcp-jira`, `mcp-slack`;
    the client scopes `acme-identity`, `acme-api-audience`, `mcp-*`; real users or your identity provider. Set
-   the same secret in `api.env`. Edit `apps/web/config.js` (`issuer`, `clientId`) before building the API image.
+   the same secret in `api.env`. The page learns where to log in from the API (`GET /config.js`, built from `OIDC_ISSUER` and `OIDC_WEB_CLIENT_ID`), so no source file needs editing; set `OIDC_WEB_CLIENT_ID` in `api.env` if your public client is not called `company-ai-web`.
 6. Ingest the documents (needs Ollama up and the embedding model pulled). Mount your documents folder; re-run when a document changes:
    `docker compose -f infra/docker-compose.prod.yml --env-file infra/secrets/deploy.env run --rm -v "$PWD/infra/docs:/docs:ro" api node dist/ingest.js /docs --prune`
 
