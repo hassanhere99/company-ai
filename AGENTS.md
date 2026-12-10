@@ -75,7 +75,7 @@ The MCP servers have their own modules (tables live in the server's Postgres sch
 | ----------- | ----------- | ------------------------------------------------------------------------------- | ---------------------------------------- |
 | `mcp-hr`    | `employees` | Who works at Acme (the key other HR modules use).                               | `hr.employees`                           |
 | `mcp-hr`    | `leave`     | Balances and requests; `get_leave_balance`, `apply_leave` (rules + idempotent). | `hr.leave_balances`, `hr.leave_requests` |
-| `mcp-hr`    | `salary`    | `get_salary`. No authorization yet (layer 5).                                   | `hr.salaries`                            |
+| `mcp-hr`    | `salary`    | `get_salary` (hr/admin or own), `get_my_salary`. Policy in the service.         | `hr.salaries`                            |
 | `mcp-jira`  | `tickets`   | `create_ticket` (idempotent), `list_my_tickets`.                                | `jira.tickets`                           |
 | `mcp-slack` | `messages`  | `post_message` (idempotent). No real Slack: a row.                              | `slack.messages`                         |
 

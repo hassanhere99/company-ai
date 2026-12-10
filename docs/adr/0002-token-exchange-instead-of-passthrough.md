@@ -54,6 +54,12 @@ servers cannot tell "this was meant for me" from "this was meant for someone els
 Copying `jose` configuration into four places would break rule 4, and algorithm allow-lists are the kind of
 code that must not drift apart.
 
+## Refusals are marked
+
+A server refusal is an MCP error result whose `_meta` has `acme/error: forbidden` (constants in
+`@company-ai/contracts`). The API reads it to audit the call as "denied by the server" and not as a
+generic tool error. The message never says whether the target exists.
+
 ## A tool for "my salary"
 
 `hr.get_salary` takes any employee's email and, since layer 5, only HR and admins may use it. Letting
