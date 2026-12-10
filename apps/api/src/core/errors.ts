@@ -6,6 +6,8 @@ export class AppError extends Error {
     readonly status: number,
     message: string,
     readonly details?: unknown,
+    /** Extra response headers, e.g. `Retry-After` on a 429. */
+    readonly headers?: Record<string, string>,
   ) {
     super(message);
     this.name = 'AppError';
@@ -22,6 +24,19 @@ export class AppError extends Error {
   }
   static notFound(message = 'Not found'): AppError {
     return new AppError('not_found', 404, message);
+  }
+  /** 429 with a `Retry-After` (whole seconds, at least 1). `code` says which limit was hit. */
+  static tooManyRequests(code: string, message: string, retryAfterSeconds: number): AppError {
+    const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
+    return new AppError(
+      code,
+      429,
+      message,
+      { retryAfterSeconds: seconds },
+      {
+        'Retry-After': String(seconds),
+      },
+    );
   }
   static unavailable(message: string, details?: unknown): AppError {
     return new AppError('service_unavailable', 503, message, details);
