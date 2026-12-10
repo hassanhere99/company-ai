@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   integer,
   pgTable,
@@ -41,6 +42,13 @@ export const chunks = pgTable(
     /** Heading path line, blank line, then the text. This is what the model reads. */
     content: text('content').notNull(),
     embedding: vector('embedding', { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    /**
+     * Set at ingest when the chunk looks like an injection attempt (layer 6). The row is kept so a
+     * human can review it, but retrieval never returns it.
+     */
+    quarantined: boolean('quarantined').notNull().default(false),
+    /** Why it was quarantined (rule ids). Null when not quarantined. */
+    quarantineReason: text('quarantine_reason'),
   },
   (t) => [
     unique('chunks_document_ord_unique').on(t.documentId, t.ord),

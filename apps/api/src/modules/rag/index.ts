@@ -6,4 +6,11 @@ export {
   EmbeddingShapeError,
 } from './rag.errors.js';
 export { EMBEDDING_DIMENSIONS } from './rag.schema.js';
-export type { IngestOptions, IngestSummary, RetrieveOptions, RetrievedChunk } from './rag.types.js';
+export type {
+  ChunkScanner,
+  IngestOptions,
+  IngestSummary,
+  QuarantinedChunk,
+  RetrieveOptions,
+  RetrievedChunk,
+} from './rag.types.js';
