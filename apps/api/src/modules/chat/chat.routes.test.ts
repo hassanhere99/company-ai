@@ -10,7 +10,7 @@ import { createDb } from '../../core/db.js';
 import { createHttpApp } from '../../core/http.js';
 import { createLogger } from '../../core/logger.js';
 import { createConversationsService } from '../conversations/index.js';
-import { createIdentityMiddleware } from '../identity/index.js';
+import { createDevIdentity } from '../identity/index.js';
 import {
   createFakeProvider,
   LLMProviderError,
@@ -44,7 +44,7 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
   const app = createHttpApp(logger);
   app.use(
     '/chat/*',
-    createIdentityMiddleware({
+    createDevIdentity({
       devUserId: userId,
       devUserName: 'Sara Khan',
       devUserEmail: 'sara.khan@acme.test',

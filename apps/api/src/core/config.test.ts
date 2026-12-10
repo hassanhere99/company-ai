@@ -4,6 +4,7 @@ import { ConfigError, loadConfig } from './config.js';
 const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
   REDIS_URL: 'redis://localhost:6379',
+  AUTH_MODE: 'dev', // most tests are not about authentication
 };
 
 describe('loadConfig', () => {
@@ -173,5 +174,43 @@ describe('loadConfig: tools', () => {
     expect(() => loadConfig({ ...valid, DEV_USER_EMAIL: 'a@b.c\nX-Evil: 1' })).toThrow(
       /DEV_USER_EMAIL/,
     );
+  });
+});
+
+describe('loadConfig: authentication', () => {
+  const base = { DATABASE_URL: valid.DATABASE_URL, REDIS_URL: valid.REDIS_URL };
+  const issuer = 'http://localhost:8080/realms/acme';
+
+  it('defaults to OIDC and then needs an issuer', () => {
+    expect(() => loadConfig(base)).toThrow(/OIDC_ISSUER: is required when AUTH_MODE=oidc/);
+    expect(loadConfig({ ...base, OIDC_ISSUER: issuer })).toMatchObject({
+      AUTH_MODE: 'oidc',
+      OIDC_AUDIENCE: 'company-ai-api',
+    });
+  });
+
+  it('allows dev mode outside production', () => {
+    for (const NODE_ENV of ['development', 'test']) {
+      expect(loadConfig({ ...base, AUTH_MODE: 'dev', NODE_ENV }).AUTH_MODE).toBe('dev');
+    }
+  });
+
+  it('REFUSES to start with AUTH_MODE=dev when NODE_ENV=production', () => {
+    expect(() => loadConfig({ ...base, AUTH_MODE: 'dev', NODE_ENV: 'production' })).toThrow(
+      /AUTH_MODE: AUTH_MODE=dev is not allowed when NODE_ENV=production/,
+    );
+    // ...even if an issuer is configured: the mode itself is the problem.
+    expect(() =>
+      loadConfig({ ...base, AUTH_MODE: 'dev', NODE_ENV: 'production', OIDC_ISSUER: issuer }),
+    ).toThrow(/not allowed when NODE_ENV=production/);
+    expect(
+      loadConfig({ ...base, AUTH_MODE: 'oidc', NODE_ENV: 'production', OIDC_ISSUER: issuer })
+        .AUTH_MODE,
+    ).toBe('oidc');
+  });
+
+  it('rejects an unknown AUTH_MODE and a malformed issuer', () => {
+    expect(() => loadConfig({ ...base, AUTH_MODE: 'none' })).toThrow(/AUTH_MODE/);
+    expect(() => loadConfig({ ...base, OIDC_ISSUER: 'acme' })).toThrow(/OIDC_ISSUER/);
   });
 });

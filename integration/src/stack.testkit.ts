@@ -111,6 +111,7 @@ export async function startApi(options: {
     DATABASE_URL: TEST_DATABASE_URL,
     REDIS_URL: TEST_REDIS_URL,
     LLM_PROVIDER: 'fake',
+    AUTH_MODE: 'dev',
     DEV_USER_ID: `user-${randomUUID()}`,
     DEV_USER_NAME: 'Integration User',
     DEV_USER_EMAIL: options.person.email,

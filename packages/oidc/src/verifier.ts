@@ -70,7 +70,8 @@ export interface TokenVerifier {
 }
 
 const ClaimsSchema = z.object({
-  sub: z.string().min(1).max(256),
+  // The subject becomes a database key, a Redis key and a log field: printable ASCII only.
+  sub: z.string().regex(/^[\x21-\x7e]{1,256}$/),
   email: z.email().optional().catch(undefined),
   name: z.string().optional().catch(undefined),
   preferred_username: z.string().optional().catch(undefined),

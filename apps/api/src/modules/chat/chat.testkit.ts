@@ -6,6 +6,23 @@ interface Requestable {
   request(path: string, init: RequestInit): Response | Promise<Response>;
 }
 
+/**
+ * The same app, but every request carries `Authorization: Bearer <token>`, as a logged-in browser's
+ * would. Lets the helpers below act as a particular user.
+ */
+export function asBearer(app: Requestable, token: string): Requestable {
+  return {
+    request: (path, init) =>
+      app.request(path, {
+        ...init,
+        headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          authorization: `Bearer ${token}`,
+        },
+      }),
+  };
+}
+
 /** Send `POST /chat`. A string body is sent as is (to test invalid JSON). */
 export function post(app: Requestable, body: unknown) {
   return app.request('/chat', {

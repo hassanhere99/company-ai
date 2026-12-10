@@ -112,3 +112,14 @@ describe('createTokenVerifier: the identity provider is not reachable', () => {
     );
   });
 });
+
+describe('createTokenVerifier: the subject', () => {
+  it.each([['a b'], ['line\nbreak'], ['x'.repeat(257)], ['ünïcode']])(
+    'rejects a subject that is not short printable ASCII: %j',
+    async (sub) => {
+      await expect(verifierFor().verify(await idp.userToken({ sub }))).rejects.toMatchObject({
+        reason: 'bad_claims',
+      });
+    },
+  );
+});

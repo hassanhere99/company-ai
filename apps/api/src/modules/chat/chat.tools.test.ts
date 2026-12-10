@@ -9,7 +9,7 @@ import { createHttpApp } from '../../core/http.js';
 import { createLogger } from '../../core/logger.js';
 import { createRedis } from '../../core/redis.js';
 import { createConversationsService } from '../conversations/index.js';
-import { createIdentityMiddleware } from '../identity/index.js';
+import { createDevIdentity } from '../identity/index.js';
 import { createFakeProvider, type FakeRule, type LLMProvider } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
 import { createToolsService } from '../tools/index.js';
@@ -105,7 +105,7 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
     const app = createHttpApp(logger);
     app.use(
       '/chat/*',
-      createIdentityMiddleware({
+      createDevIdentity({
         devUserId: userId,
         devUserName: 'Dev User',
         devUserEmail: email,

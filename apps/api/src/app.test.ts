@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SseEventSchema } from '@company-ai/contracts';
+import { startTestIssuer } from '@company-ai/oidc/testkit';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../test/test-env.js';
 import { createApp, createIngestApp } from './app.js';
@@ -12,6 +13,15 @@ import { createLogger } from './core/logger.js';
 const webDir = await mkdtemp(join(tmpdir(), 'web-'));
 await writeFile(join(webDir, 'index.html'), '<title>chat page</title>');
 
+const idp = await startTestIssuer();
+const token = await idp.userToken({
+  sub: 'app-test-user',
+  name: 'App Test',
+  email: 'app.test@acme.test',
+  roles: ['employee'],
+});
+const auth = { authorization: `Bearer ${token}` };
+
 const config = loadConfig({
   NODE_ENV: 'test',
   LOG_LEVEL: 'silent',
@@ -19,12 +29,16 @@ const config = loadConfig({
   REDIS_URL: TEST_REDIS_URL,
   LLM_PROVIDER: 'fake',
   RAG_MIN_SCORE: '0.25', // the fake embedder scores lower than a real model
-  DEV_USER_ID: 'app-test-user',
+  AUTH_MODE: 'oidc',
+  OIDC_ISSUER: idp.issuer,
   PROMPTS_DIR: fileURLToPath(new URL('./modules/prompts/templates', import.meta.url)),
   WEB_DIR: webDir,
 });
 const api = createApp(config, createLogger(config));
-afterAll(() => api.close());
+afterAll(async () => {
+  await api.close();
+  await idp.close();
+});
 
 describe('composition root', () => {
   it('serves the chat page at / from WEB_DIR', async () => {
@@ -36,13 +50,13 @@ describe('composition root', () => {
 
   it('does not let the static handler shadow API routes', async () => {
     expect((await api.app.request('/health/live')).status).toBe(200);
-    expect((await api.app.request('/chat')).status).toBe(404); // GET /chat: not a route
+    expect((await api.app.request('/chat', { headers: auth })).status).toBe(404); // GET /chat: not a route
   });
 
   it('answers POST /chat end to end with the fake provider chosen by config', async () => {
     const res = await api.app.request('/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...auth },
       body: JSON.stringify({ message: 'hello there' }),
     });
     const body = await res.text();
@@ -72,7 +86,7 @@ describe('composition root', () => {
     }
     const res = await api.app.request('/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...auth },
       body: JSON.stringify({ message: 'how many sick leaves do I get' }),
     });
     const events = (await res.text())
@@ -81,6 +95,38 @@ describe('composition root', () => {
       .map((b) => /^event: (.*)$/m.exec(b)?.[1]);
     expect(events[0]).toBe('citation');
     expect(events.at(-1)).toBe('done');
+  });
+
+  it('protects /chat: no token is a 401, and the health endpoints stay open', async () => {
+    const res = await api.app.request('/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'hello' }),
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toMatch(/^Bearer/);
+    expect((await api.app.request('/health/live')).status).toBe(200);
+  });
+
+  it('refuses to build the app with AUTH_MODE=dev in production, even if loadConfig was bypassed', () => {
+    expect(() =>
+      createApp({ ...config, AUTH_MODE: 'dev', NODE_ENV: 'production' }, createLogger(config)),
+    ).toThrow(/AUTH_MODE=dev is not allowed when NODE_ENV=production/);
+  });
+
+  it('runs in dev mode outside production: no token needed, one fixed user', async () => {
+    const dev = createApp({ ...config, AUTH_MODE: 'dev' }, createLogger(config));
+    try {
+      const res = await dev.app.request('/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'hello there' }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+    } finally {
+      await dev.close();
+    }
   });
 
   it('refuses to start when the active prompt template is missing', () => {

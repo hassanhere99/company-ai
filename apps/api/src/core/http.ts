@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import type { Role } from '@company-ai/contracts';
 import { toErrorResponse, AppError } from './errors.js';
 import { withRequestId, type Logger } from './logger.js';
 
@@ -12,7 +13,9 @@ export type AppEnv = {
     userId?: string;
     userName?: string;
     userEmail?: string;
-    userRoles?: string[];
+    userRoles?: Role[];
+    /** The caller's raw access token (empty in dev mode). Never log it. */
+    userToken?: string;
   };
 };
 

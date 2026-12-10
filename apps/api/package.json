@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@company-ai/contracts": "workspace:*",
+    "@company-ai/oidc": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.45.4",

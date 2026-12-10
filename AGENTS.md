@@ -46,7 +46,8 @@ apps/mcp-slack/           Slack MCP server: post_message; schema `slack`
 apps/web/                 one static chat page (no build step), served at / when WEB_DIR is set
 apps/api/test/            vitest global setup (migrates the test DB)
 packages/contracts/       types/schemas that cross an app boundary (SSE events, MCP tool schemas). No logic.
-packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, service token, db, migrations
+packages/oidc/            JWT verification (jose), known roles, and the fake OpenID provider for tests (`/testkit`)
+packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, db, migrations
 integration/              black-box tests: the real API against the real MCP servers (the only place
                           that may import several apps)
 infra/                    docker-compose, `docs/` (the fake Acme policy documents that get ingested)
@@ -61,7 +62,7 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                        | none                        |
 | `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.             | `conversations`, `messages` |
 | `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                  | none                        |
-| `identity`      | Who is calling (id, name, roles). Placeholder (`DEV_USER_*`) until layer 5; use `getCurrentUser(c)`.                               | none                        |
+| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.           | none                        |
 | `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
 | `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
 | `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                     | none                        |

@@ -42,9 +42,21 @@ const EnvSchema = z
     LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1024),
     /** Upper bound for one model call, including streaming the answer. CPU-only laptops are slow. */
     LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-    /** Placeholder identity until auth lands (layer 5): every request acts as this user. */
+    /**
+     * How callers are identified. `oidc`: a bearer access token verified against the identity
+     * provider (Keycloak). `dev`: every request acts as the `DEV_USER_*` person, no login, so a
+     * laptop without Keycloak still works. Refused when NODE_ENV=production.
+     */
+    AUTH_MODE: z.enum(['oidc', 'dev']).default('oidc'),
+    /** The identity provider's issuer URL, e.g. http://localhost:8080/realms/acme. */
+    OIDC_ISSUER: z.url().optional(),
+    /** The `aud` an access token must carry to be accepted by this API. */
+    OIDC_AUDIENCE: z.string().min(1).default('company-ai-api'),
+    /** Where the provider publishes its keys. Default: Keycloak's path under the issuer. */
+    OIDC_JWKS_URL: z.url().optional(),
+    /** Dev mode only (AUTH_MODE=dev): every request acts as this user. */
     DEV_USER_ID: z.string().min(1).default('dev-user'),
-    /** Roles of the placeholder user, comma separated. All of them by default so every document is visible. */
+    /** Roles of the dev-mode user, comma separated. All of them by default so every document is visible. */
     DEV_USER_ROLES: z
       .string()
       .default('intern,employee,hr,admin')
@@ -56,7 +68,7 @@ const EnvSchema = z
       )
       .pipe(z.array(RoleSchema).min(1)),
     /**
-     * Work email of the placeholder user. The MCP servers identify a person by it (the API sends it
+     * Work email of the dev-mode user. The MCP servers identify a person by it (the API sends it
      * as `X-User-Email`), so it must match a seeded employee. Lower-cased and validated here, the
      * trust boundary, so it is safe to put in a header.
      */
@@ -64,7 +76,7 @@ const EnvSchema = z
       .email()
       .transform((e) => e.toLowerCase())
       .default('dev.user@acme.test'),
-    /** Display name of the placeholder user; the system prompt greets them by it. */
+    /** Display name of the dev-mode user; the system prompt greets them by it. */
     DEV_USER_NAME: z.string().min(1).default('Dev User'),
     /** The company the assistant works for. Fills `{{company}}` in the system prompt. */
     COMPANY_NAME: z.string().min(1).default('Acme'),
@@ -143,6 +155,23 @@ const EnvSchema = z
     WEB_DIR: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
+    // Dev mode trusts everyone. It must never be reachable in production, even by a typo.
+    if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AUTH_MODE'],
+        message:
+          'AUTH_MODE=dev is not allowed when NODE_ENV=production (it skips authentication). Use AUTH_MODE=oidc.',
+      });
+    }
+    if (env.AUTH_MODE === 'oidc' && !env.OIDC_ISSUER) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OIDC_ISSUER'],
+        message:
+          'is required when AUTH_MODE=oidc, e.g. http://localhost:8080/realms/acme (or set AUTH_MODE=dev for local work without Keycloak)',
+      });
+    }
     if (env.MCP_SERVERS.length > 0 && !env.MCP_SERVICE_TOKEN) {
       ctx.addIssue({
         code: 'custom',
