@@ -108,6 +108,12 @@ describe('discovery', () => {
     expect(kind('hr.apply_leave')).toBe('write');
     expect(kind('hr.mystery')).toBe('write'); // no annotation: fail safe
     expect(tools.status()).toEqual([{ name: 'hr', ok: true, toolCount: 3 }]);
+    // kindOf is how the router counts the read and write tools a user is shown
+    expect(
+      ['hr.get_leave_balance', 'hr.apply_leave', 'hr.mystery', 'hr.nope'].map((name) =>
+        tools.kindOf(name),
+      ),
+    ).toEqual(['read', 'write', 'write', undefined]);
   });
 
   it('never shows the model the idempotency key', async () => {
@@ -383,6 +389,24 @@ describe('pending actions', () => {
     expect((await pending.consume(actionId, 'u1')).status).toBe('ok');
     // The usage marker is the owner's: a stranger still learns nothing.
     expect(await pending.consume(actionId, 'someone-else')).toEqual({ status: 'not_found' });
+  });
+
+  it('peek tells the owner which conversation an action belongs to, without using the action up', async () => {
+    const { pending } = make();
+    const { actionId } = await pending.create(save);
+    expect(await pending.peek(actionId, 'u1')).toEqual({ conversationId: 'c1' });
+    expect(await pending.peek(actionId, 'u1')).toEqual({ conversationId: 'c1' }); // still there
+    expect((await pending.consume(actionId, 'u1')).status).toBe('ok');
+    expect(await pending.peek(actionId, 'u1')).toBeUndefined(); // used up now
+  });
+
+  it('peek says nothing to another user, about an unknown id, or about a damaged record', async () => {
+    const { pending } = make();
+    const { actionId } = await pending.create(save);
+    expect(await pending.peek(actionId, 'someone-else')).toBeUndefined();
+    expect(await pending.peek('11111111-1111-4111-8111-111111111111', 'u1')).toBeUndefined();
+    await redis.set(`tools:pending:${actionId}`, 'not json', 'EX', 60);
+    expect(await pending.peek(actionId, 'u1')).toBeUndefined();
   });
 
   it('forgets an action after its time to live', async () => {

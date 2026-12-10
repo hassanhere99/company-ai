@@ -71,6 +71,20 @@ export function createPendingActions({
       return { actionId, expiresAt: new Date(now().getTime() + ttlSeconds * 1000) };
     },
 
+    async peek(actionId: string, userId: string) {
+      const raw = await redis.get(pendingKey(actionId));
+      if (!raw) return undefined;
+      let json: unknown;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        return undefined;
+      }
+      const parsed = StoredSchema.safeParse(json);
+      if (!parsed.success || parsed.data.userId !== userId) return undefined;
+      return { conversationId: parsed.data.conversationId };
+    },
+
     async consume(actionId: string, userId: string): Promise<ConsumeResult> {
       const raw = (await redis.eval(
         CONSUME_SCRIPT,
