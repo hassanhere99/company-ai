@@ -16,6 +16,7 @@ export function registerMessageTools(
     },
     (input) =>
       runTool(
+        'post_message',
         () => service.post(caller, input),
         (err) => logger.error({ err }, 'slack tool failed'),
       ),

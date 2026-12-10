@@ -4,6 +4,7 @@ import type { Role } from '@company-ai/contracts';
 import { afterAll, beforeAll } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../../../test/test-env.js';
 import { createDb } from '../../core/db.js';
+import type { Tracer } from '../../core/telemetry.js';
 import { createHttpApp } from '../../core/http.js';
 import { createLogger } from '../../core/logger.js';
 import { createRedis } from '../../core/redis.js';
@@ -83,6 +84,8 @@ export interface PipelineOptions {
   /** Replace retrieval (a stub with chosen scores). Default: the real one over infra/docs. */
   retrieve?: RagService['retrieve'];
   routerConfig?: RouterConfig;
+  /** Default: tracing off. Pass `createInMemoryTelemetry().tracerFor(...)` to read the spans. */
+  tracer?: Tracer;
 }
 
 export interface Who {
@@ -97,6 +100,16 @@ const connector: McpConnector = {
         name: 'get_leave_balance',
         description: 'The caller leave balance',
         inputSchema: { type: 'object', properties: {} },
+        readOnlyHint: true,
+      },
+      {
+        name: 'get_salary',
+        description: 'The salary of an employee',
+        inputSchema: {
+          type: 'object',
+          properties: { employeeEmail: { type: 'string' } },
+          required: ['employeeEmail'],
+        },
         readOnlyHint: true,
       },
       {
@@ -170,6 +183,7 @@ export async function buildPipeline(o: PipelineOptions) {
   });
   const service = createChatService({
     llm: o.llm,
+    providerName: 'fake',
     conversations,
     smallModel: models.small,
     bigModel: models.big,
@@ -193,7 +207,7 @@ export async function buildPipeline(o: PipelineOptions) {
     now: () => new Date('2026-12-10T09:30:00Z'),
   });
   const appFor = (userId: string, roles: Role[] = ['employee'], who: Who = {}) => {
-    const app = createHttpApp(logger);
+    const app = createHttpApp(logger, o.tracer);
     app.use(
       '/chat/*',
       createDevIdentity({

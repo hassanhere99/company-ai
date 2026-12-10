@@ -1,7 +1,7 @@
-import { and, gte, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';
 import type { Db } from '../../core/db.js';
 import { llmCalls } from './usage.schema.js';
-import type { LlmCallEntrySchema, ModelUsage, UsageSummary } from './usage.types.js';
+import type { LlmCallEntrySchema, LlmCallRecord, ModelUsage, UsageSummary } from './usage.types.js';
 import type { z } from 'zod';
 
 /** The only file that queries `llm_calls`. */
@@ -21,7 +21,27 @@ export function createUsageRepo(db: Db) {
         cacheResult: entry.cacheResult,
         escalated: entry.escalated,
         outcome: entry.outcome,
+        traceId: entry.traceId ?? null,
       });
+    },
+
+    /** The rows of one trace, in the order they were written. */
+    async listByTrace(traceId: string): Promise<LlmCallRecord[]> {
+      return db
+        .select({
+          model: llmCalls.model,
+          route: llmCalls.route,
+          reason: llmCalls.reason,
+          promptTokens: llmCalls.promptTokens,
+          completionTokens: llmCalls.completionTokens,
+          latencyMs: llmCalls.latencyMs,
+          cacheResult: llmCalls.cacheResult,
+          escalated: llmCalls.escalated,
+          outcome: llmCalls.outcome,
+        })
+        .from(llmCalls)
+        .where(eq(llmCalls.traceId, traceId))
+        .orderBy(asc(llmCalls.createdAt));
     },
 
     /** Aggregates over `[from, to)`. Counting happens in SQL: the table can be large. */

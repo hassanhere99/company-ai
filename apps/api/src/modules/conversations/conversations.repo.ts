@@ -1,7 +1,12 @@
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../../core/db.js';
 import { conversations, messages } from './conversations.schema.js';
-import type { Conversation, NewMessage, StoredMessage } from './conversations.types.js';
+import type {
+  Conversation,
+  MessageWithOwner,
+  NewMessage,
+  StoredMessage,
+} from './conversations.types.js';
 
 const messageColumns = {
   id: messages.id,
@@ -16,6 +21,9 @@ const messageColumns = {
   toolCalls: messages.toolCalls,
   toolCallId: messages.toolCallId,
   toolName: messages.toolName,
+  model: messages.model,
+  route: messages.route,
+  traceId: messages.traceId,
   createdAt: messages.createdAt,
 };
 
@@ -48,10 +56,32 @@ export function createConversationsRepo(db: Db) {
           toolCalls: message.toolCalls ?? null,
           toolCallId: message.toolCallId ?? null,
           toolName: message.toolName ?? null,
+          model: message.model ?? null,
+          route: message.route ?? null,
+          traceId: message.traceId ?? null,
         })
         .returning(messageColumns);
       if (!row) throw new Error('insert into messages returned no row');
       return row;
+    },
+
+    /** Any message by id, with the conversation's owner. For administrators only (not scoped to a user). */
+    async findMessage(id: string): Promise<MessageWithOwner | undefined> {
+      const [row] = await db
+        .select({ ...messageColumns, ownerId: conversations.userId })
+        .from(messages)
+        .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+        .where(eq(messages.id, id));
+      return row;
+    },
+
+    /** Every message stored while serving one trace, oldest first. */
+    async listByTrace(traceId: string): Promise<StoredMessage[]> {
+      return db
+        .select(messageColumns)
+        .from(messages)
+        .where(eq(messages.traceId, traceId))
+        .orderBy(asc(messages.seq));
     },
 
     async listMessages(conversationId: string): Promise<StoredMessage[]> {

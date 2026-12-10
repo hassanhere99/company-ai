@@ -2,6 +2,7 @@ export { createConversationsService, type ConversationsService } from './convers
 export type {
   Conversation,
   MessageRole,
+  MessageWithOwner,
   NewMessage,
   StoredMessage,
   StoredToolCall,

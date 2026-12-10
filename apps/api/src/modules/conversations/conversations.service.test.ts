@@ -133,3 +133,51 @@ describe('conversations service (real Postgres)', () => {
     expect(await service.loadHistory(owner, conv.id)).toHaveLength(1);
   });
 });
+
+describe('model, route and trace id', () => {
+  const traceId = 'a'.repeat(32);
+
+  it('stores which model wrote an answer, its router tier and the trace of the request', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    await service.append(user, conv.id, { role: 'user', content: 'q', traceId });
+    const answer = await service.append(user, conv.id, {
+      role: 'assistant',
+      content: 'a',
+      model: 'qwen2.5:1.5b',
+      route: 'small',
+      traceId,
+    });
+    expect(answer).toMatchObject({ model: 'qwen2.5:1.5b', route: 'small', traceId });
+    const [question] = await service.loadHistory(user, conv.id);
+    expect(question).toMatchObject({ model: null, route: null, traceId });
+  });
+
+  it('has null model, route and trace on a message that was stored without them', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    const m = await service.append(user, conv.id, { role: 'assistant', content: 'a' });
+    expect(m).toMatchObject({ model: null, route: null, traceId: null });
+  });
+
+  it('finds every message of a trace, and any message by id with its owner (administrators only)', async () => {
+    const user = newUser();
+    const trace = randomUUID().replaceAll('-', '');
+    const conv = await service.create(user);
+    await service.append(user, conv.id, { role: 'user', content: 'q', traceId: trace });
+    const answer = await service.append(user, conv.id, {
+      role: 'assistant',
+      content: 'a',
+      traceId: trace,
+    });
+    await service.append(user, conv.id, {
+      role: 'user',
+      content: 'later',
+      traceId: 'c'.repeat(32),
+    });
+
+    expect((await service.listByTrace(trace)).map((m) => m.content)).toEqual(['q', 'a']);
+    expect(await service.findMessage(answer.id)).toMatchObject({ ownerId: user, content: 'a' });
+    expect(await service.findMessage(randomUUID())).toBeUndefined();
+  });
+});

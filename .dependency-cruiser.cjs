@@ -32,6 +32,23 @@ module.exports = {
       to: { path: '^apps/(?!$1/)[^/]+/' },
     },
     {
+      name: 'evals-are-black-box',
+      comment:
+        'The eval runner talks to the system over HTTP. Only evals/src/stack/ (which starts an in-process ' +
+        'copy of the system to test) may import apps; nothing in apps/ or packages/ may import evals.',
+      severity: 'error',
+      from: { path: '^evals/', pathNot: '^evals/src/stack/' },
+      to: { path: '^apps/' },
+    },
+    {
+      name: 'nothing-imports-evals',
+      comment: 'evals/ is a consumer of the system, never a dependency of it.',
+      severity: 'error',
+      from: { path: '^(apps|packages|integration)/' },
+      // The one exception: the pinned settings the API's config defaults come from.
+      to: { path: '^evals/', pathNot: '^evals/model-lock\\.json$' },
+    },
+    {
       name: 'packages-must-not-import-apps',
       comment: 'packages/ is the shared layer below the apps: it never imports them.',
       severity: 'error',

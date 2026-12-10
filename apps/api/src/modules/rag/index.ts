@@ -7,6 +7,7 @@ export {
 } from './rag.errors.js';
 export { EMBEDDING_DIMENSIONS } from './rag.schema.js';
 export type {
+  ChunkDescription,
   ChunkScanner,
   IngestOptions,
   IngestSummary,

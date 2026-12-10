@@ -31,6 +31,13 @@ export function createDevIdentity(options: {
     c.set('userEmail', options.devUserEmail);
     c.set('userRoles', options.devUserRoles);
     c.set('userToken', '');
+    c.get('span')
+      .child('identity', {
+        'auth.mode': 'dev',
+        'auth.result': 'ok',
+        'auth.roles': options.devUserRoles,
+      })
+      .end();
     await next();
   });
 }
@@ -48,9 +55,13 @@ export function createOidcIdentity({ verifier }: { verifier: TokenVerifier }) {
   };
 
   return createMiddleware<AppEnv>(async (c, next) => {
+    // Who is asking is only ever recorded as roles: no name, email or subject in a span.
+    const span = c.get('span').child('identity', { 'auth.mode': 'oidc' });
     const header = c.req.header('authorization');
     const match = header ? /^Bearer +([^\s]+)$/i.exec(header) : null;
     if (!match?.[1]) {
+      span.setAttributes({ 'auth.result': 'missing_token' });
+      span.end();
       return unauthorized(c, 'Bearer realm="company-ai"', 'Authentication required');
     }
     try {
@@ -65,8 +76,13 @@ export function createOidcIdentity({ verifier }: { verifier: TokenVerifier }) {
       c.set('userEmail', verified.email ?? '');
       c.set('userRoles', verified.roles);
       c.set('userToken', match[1]);
+      span.setAttributes({ 'auth.result': 'ok', 'auth.roles': verified.roles });
+      span.end();
     } catch (err) {
       if (err instanceof TokenRejectedError) {
+        span.setAttributes({ 'auth.result': 'rejected', 'auth.reason': err.reason });
+        span.fail('token_rejected');
+        span.end();
         // The reason is for operators; the client only learns that the token was not accepted.
         c.get('logger').warn({ reason: err.reason }, 'token rejected');
         return unauthorized(
@@ -76,9 +92,14 @@ export function createOidcIdentity({ verifier }: { verifier: TokenVerifier }) {
         );
       }
       if (err instanceof IdentityProviderUnavailableError) {
+        span.setAttributes({ 'auth.result': 'provider_unavailable' });
+        span.fail(err);
+        span.end();
         c.get('logger').error({ err }, 'identity provider unreachable');
         throw AppError.unavailable('Sign-in is temporarily unavailable');
       }
+      span.fail(err);
+      span.end();
       throw err;
     }
     await next();

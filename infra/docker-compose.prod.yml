@@ -1,0 +1,203 @@
+# Production-shaped stack for ONE machine. Read docs/DEPLOY.md first.
+#   docker compose -f infra/docker-compose.prod.yml --env-file infra/secrets/deploy.env up -d
+# Only Caddy (80 and 443) and Jaeger's UI (127.0.0.1 only) are reachable from outside. Postgres, Redis,
+# Ollama, Keycloak and the app servers have no published ports.
+name: company-ai
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  caddy:
+    <<: *restart
+    image: caddy:2
+    ports: ['80:80', '443:443']
+    environment:
+      CHAT_DOMAIN: ${CHAT_DOMAIN:?set CHAT_DOMAIN in infra/secrets/deploy.env}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in infra/secrets/deploy.env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # the certificates: losing it means asking for new ones
+      - caddy_config:/config
+    depends_on: [api, keycloak]
+
+  postgres:
+    <<: *restart
+    image: pgvector/pgvector:pg16
+    env_file: ./secrets/postgres.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init-prod:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 2g }
+
+  redis:
+    <<: *restart
+    image: redis:7-alpine
+    env_file: ./secrets/redis.env
+    # Append-only file: limits and the cache survive a restart. The password is read from the environment.
+    command: ['sh', '-c', 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
+  ollama:
+    <<: *restart
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m # keep the models in memory between questions
+      OLLAMA_MAX_LOADED_MODELS: '2' # the small and the big model
+      OLLAMA_NUM_PARALLEL: '1'
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        # CPU-only sizing, see docs/DEPLOY.md. Without a limit one long answer can starve the database.
+        limits: { cpus: '6', memory: 14g }
+        reservations: { memory: 10g }
+
+  keycloak:
+    <<: *restart
+    image: quay.io/keycloak/keycloak:26.4.1
+    # `start` is production mode: it refuses plain-HTTP hostnames, H2 and the default admin.
+    command: ['start']
+    env_file: ./secrets/keycloak.env
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_HOSTNAME: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in infra/secrets/deploy.env}
+      # Caddy ends TLS and talks plain HTTP to Keycloak on the private network.
+      KC_HTTP_ENABLED: 'true'
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: 'true'
+    depends_on:
+      postgres: { condition: service_healthy }
+    # No healthcheck: the Keycloak image has no curl or wget (docs/DEPLOY.md says how to check it by hand).
+    deploy:
+      resources:
+        limits: { memory: 1g }
+
+  jaeger:
+    <<: *restart
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: 'false'
+      BADGER_DIRECTORY_VALUE: /badger/data
+      BADGER_DIRECTORY_KEY: /badger/key
+    volumes:
+      - jaeger:/badger
+    # The UI has no login: bind it to this machine only and reach it through an SSH tunnel.
+    ports: ['127.0.0.1:16686:16686']
+    # No healthcheck: the Jaeger image is scratch-based (no shell, wget or curl).
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
+  migrate:
+    image: ${API_IMAGE:-company-ai/api:latest}
+    command: ['node', 'dist/migrate.js']
+    env_file: ./secrets/api.env
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: 'no' # a one-shot: it runs before the API starts and must succeed
+
+  api:
+    <<: *restart
+    image: ${API_IMAGE:-company-ai/api:latest}
+    env_file: ./secrets/api.env
+    environment:
+      NODE_ENV: production
+      AUTH_MODE: oidc
+      OIDC_ISSUER: https://${AUTH_DOMAIN}/realms/acme
+      # Keys and token exchange go over the private network; the issuer in the tokens stays the public one.
+      OIDC_JWKS_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/certs
+      OIDC_TOKEN_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/token
+      LLM_PROVIDER: ollama
+      OLLAMA_URL: http://ollama:11434
+      WEB_DIR: /app/web
+      MCP_SERVERS: '[{"name":"hr","url":"http://mcp-hr:3101/mcp"},{"name":"jira","url":"http://mcp-jira:3102/mcp"},{"name":"slack","url":"http://mcp-slack:3103/mcp"}]'
+      OTEL_ENABLED: 'true'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_CAPTURE_CONTENT: 'false' # refused anyway when NODE_ENV=production
+      JAEGER_UI_URL: http://localhost:16686 # as seen through your SSH tunnel
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      ollama: { condition: service_healthy }
+      mcp-hr: { condition: service_healthy }
+      mcp-jira: { condition: service_healthy }
+      mcp-slack: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 1g }
+
+  mcp-hr:
+    <<: *restart
+    image: ${MCP_HR_IMAGE:-company-ai/mcp-hr:latest}
+    env_file: ./secrets/mcp.env
+    environment: &mcp-env
+      NODE_ENV: production
+      OIDC_ISSUER: https://${AUTH_DOMAIN}/realms/acme
+      OIDC_JWKS_URL: http://keycloak:8080/realms/acme/protocol/openid-connect/certs
+      OTEL_ENABLED: 'true'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      MCP_HR_PORT: '3101'
+    depends_on:
+      postgres: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 384m }
+
+  mcp-jira:
+    <<: *restart
+    image: ${MCP_JIRA_IMAGE:-company-ai/mcp-jira:latest}
+    env_file: ./secrets/mcp.env
+    environment:
+      <<: *mcp-env
+      MCP_JIRA_PORT: '3102'
+    depends_on:
+      postgres: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 384m }
+
+  mcp-slack:
+    <<: *restart
+    image: ${MCP_SLACK_IMAGE:-company-ai/mcp-slack:latest}
+    env_file: ./secrets/mcp.env
+    environment:
+      <<: *mcp-env
+      MCP_SLACK_PORT: '3103'
+    depends_on:
+      postgres: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 384m }
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pgdata:
+  redisdata:
+  ollama:
+  jaeger:

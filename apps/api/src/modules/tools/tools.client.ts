@@ -26,7 +26,14 @@ export interface McpConnector {
   callTool(
     server: { url: string },
     call: { name: string; arguments: Record<string, unknown> },
-    opts: { token: string; requestId?: string; signal: AbortSignal; timeoutMs: number },
+    opts: {
+      token: string;
+      requestId?: string;
+      /** W3C trace context of the caller's span. */
+      traceHeaders?: Record<string, string>;
+      signal: AbortSignal;
+      timeoutMs: number;
+    },
   ): Promise<RemoteResult>;
 }
 
@@ -77,11 +84,11 @@ export function createMcpConnector(): McpConnector {
         return tools;
       }),
 
-    callTool: (server, call, { token, requestId, signal, timeoutMs }) =>
+    callTool: (server, call, { token, requestId, traceHeaders, signal, timeoutMs }) =>
       withClient(
         server.url,
         token,
-        requestId ? { 'x-request-id': requestId } : {},
+        { ...(requestId ? { 'x-request-id': requestId } : {}), ...traceHeaders },
         signal,
         async (client) => {
           const result = await client.callTool(call, undefined, { signal, timeout: timeoutMs });

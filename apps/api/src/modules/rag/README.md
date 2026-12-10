@@ -6,6 +6,7 @@ Retrieval-augmented generation: policy documents in, relevant passages out.
   - `ingest(dir, { prune?, force? }) -> { added, updated, unchanged, pruned, chunks, quarantined, quarantinedChunks, failed }`
   - `retrieve(query, { roles, k?, minScore? }) -> RetrievedChunk[]` (best first)
   - `generation()`: the knowledge base's version number (layer 7). `embedQuery(text)` and `embeddingIdentity`, so a cache can embed a question once and pass it back as `retrieve(..., { queryEmbedding })`
+  - `describeChunks(ids) -> ChunkDescription[]`: title, source path and heading of chunks, in the order asked, skipping ids that no longer exist (layer 8: the admin trace names an answer's sources)
   - `formatContextBlock(chunks)`: the fenced `<context>` block chat puts before the question
   - errors `EmbeddingModelMismatchError`, `EmbeddingShapeError`, `DocumentFormatError`.
 - **Ingest** (`pnpm rag:ingest <dir> [--prune] [--force]`, entry `src/ingest-cli.ts`): every `*.md` needs

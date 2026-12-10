@@ -7,6 +7,7 @@ import { createDb, type Db } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
+import { createApiTracer, type Tracer } from './core/telemetry.js';
 import { createAuditService } from './modules/audit/index.js';
 import { createAuthService } from './modules/auth/index.js';
 import { createCacheService } from './modules/cache/index.js';
@@ -28,6 +29,7 @@ import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
 import { createToolsService } from './modules/tools/index.js';
+import { createTracesRoutes, createTracesService } from './modules/traces/index.js';
 import { createUsageRoutes, createUsageService } from './modules/usage/index.js';
 
 /**
@@ -126,14 +128,37 @@ function createIdentity(config: Config, logger: Logger) {
  * Composition root. The only place where modules are constructed and wired together.
  * Every other file receives its dependencies as arguments.
  */
+/** The dev realm, used by the page when the API itself runs without OIDC (AUTH_MODE=dev). */
+const DEV_ISSUER = 'http://localhost:8080/realms/acme';
+
+/**
+ * The module the chat page imports as `./config.js`. Values are JSON-encoded, and `<`, `>`, `&` and the
+ * line separators are escaped as well, so no value can break out of the string or a surrounding script tag.
+ */
+export function webConfigScript(issuer: string | undefined, clientId: string): string {
+  const json = JSON.stringify({ issuer: issuer ?? DEV_ISSUER, clientId })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `export const config = ${json};\n`;
+}
+
 export function createApp(
   config: Config,
   logger: Logger,
-  /** Tests inject a scripted model; production leaves this empty and gets the configured one. */
-  overrides: { llm?: LLMProvider } = {},
+  /**
+   * Tests inject a scripted model and an in-memory tracer; production leaves this empty and gets the
+   * configured model and the OTLP tracer (or none, with OTEL_ENABLED=false).
+   */
+  overrides: { llm?: LLMProvider; tracer?: Tracer } = {},
 ) {
   // First, so a refused configuration (dev auth in production) opens no connections.
   const identity = createIdentity(config, logger);
+  // A tracer handed in by a test belongs to the test: only a tracer made here is shut down here.
+  const tracer = overrides.tracer ?? createApiTracer(config);
+  const ownsTracer = overrides.tracer === undefined;
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = createRedis(config.REDIS_URL);
   // Without an error listener ioredis would crash the process on connection errors.
@@ -224,6 +249,7 @@ export function createApp(
   });
   const chat = createChatService({
     llm,
+    providerName: config.LLM_PROVIDER,
     conversations,
     smallModel: config.MODEL_SMALL,
     bigModel: config.MODEL_BIG,
@@ -249,15 +275,38 @@ export function createApp(
 
   let sweeper: NodeJS.Timeout | undefined;
 
-  const app = createHttpApp(logger);
+  const app = createHttpApp(logger, tracer);
   app.route('/health', createHealthRoutes(health));
   app.use('/chat/*', identity);
   app.route('/chat', createChatRoutes(chat));
   // Who spent what. The route itself refuses anyone who is not an admin.
   app.use('/admin/*', identity);
   app.route('/admin/usage', createUsageRoutes(usage));
-  // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
-  if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
+  // "Why did it say that?": the model, prompt, sources, decisions and trace behind one stored message.
+  app.route(
+    '/admin/messages',
+    createTracesRoutes(
+      createTracesService({
+        conversations,
+        usage,
+        audit,
+        rag,
+        jaegerUiUrl: config.JAEGER_UI_URL,
+      }),
+    ),
+  );
+  if (config.WEB_DIR) {
+    // Where the page logs in, from configuration: no source file to edit before building an image.
+    // Not a secret (a public client). Registered before the static handler so no file can shadow it.
+    app.get('/config.js', (c) =>
+      c.body(webConfigScript(config.OIDC_ISSUER, config.OIDC_WEB_CLIENT_ID), 200, {
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+      }),
+    );
+    // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
+    app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
+  }
 
   return {
     app,
@@ -278,6 +327,12 @@ export function createApp(
     async close() {
       if (sweeper) clearInterval(sweeper);
       tools?.stop();
+      // Last spans out before the process goes: the batch exporter holds up to a few seconds of them.
+      if (ownsTracer) {
+        await tracer
+          .shutdown()
+          .catch((err: unknown) => logger.warn({ err }, 'tracer shutdown failed'));
+      }
       redis.disconnect();
       await closeDb();
     },

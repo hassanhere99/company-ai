@@ -51,6 +51,8 @@ function sendTurn(
   { disconnect, signal }: ReturnType<typeof disconnectSignal>,
 ) {
   const logger = c.get('logger');
+  // The request is over when the stream is, not when this handler returns.
+  c.set('deferSpanEnd', true);
   c.header('X-Conversation-Id', turn.conversationId); // known even if the stream breaks
   c.header('X-Accel-Buffering', 'no'); // keep reverse proxies from buffering the stream
   return streamSSE(c, async (stream) => {
@@ -66,6 +68,8 @@ function sendTurn(
       // Not streamSSE's onError: that would send err.message to the client.
       logger.error({ err }, 'sse stream failed');
       await stream.writeSSE({ event: 'error', data: JSON.stringify(toClientError(err)) });
+    } finally {
+      c.get('endSpan')();
     }
   });
 }
@@ -92,6 +96,7 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
       roles: user.roles,
       requestId: c.get('requestId'),
       request,
+      span: c.get('span'),
       signal: abort.signal,
       logger: c.get('logger'),
     });
@@ -109,6 +114,7 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
       requestId: c.get('requestId'),
       actionId,
       approve,
+      span: c.get('span'),
       signal: abort.signal,
       logger: c.get('logger'),
     });

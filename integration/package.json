@@ -14,9 +14,12 @@
     "@company-ai/mcp-kit": "workspace:*",
     "@company-ai/mcp-slack": "workspace:*",
     "@company-ai/oidc": "workspace:*",
+    "@company-ai/telemetry": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/api": "^1.10.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.0",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,72 @@
+name: Evals (real model)
+
+# The only run that measures a model. It is a CANARY on a CPU-only runner, not the baseline: the committed
+# baseline (evals/baselines/<hash>.json) comes from a person running `pnpm eval --provider ollama
+# --write-baseline` with the locked models (qwen2.5:7b and 1.5b). A 7B model is too slow on a GitHub runner,
+# so MODEL_BIG is set to the 1.5b model here too. The scorecard records that override and can never become a
+# baseline. It uses the test identity provider: no secrets, no Keycloak.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * 1' # Mondays, 03:23 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      EVAL_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      EVAL_REDIS_URL: redis://localhost:6379/12
+      OLLAMA_URL: http://localhost:11434
+      # 7B is too slow on CPU runners: both tiers use the 1.5b model here.
+      MODEL_BIG: qwen2.5:1.5b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Ollama and pull the models
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > ollama.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://localhost:11434/api/version && break; sleep 2; done
+          ollama pull qwen2.5:1.5b
+          ollama pull nomic-embed-text
+      - name: Run the suites against the real models
+        # `pnpm eval` migrates the scratch database, starts the three MCP servers and the API, ingests
+        # infra/docs with the real embedder, and runs every case over HTTP. Exit 1 means some cases
+        # failed (expected from a 1.5b model: read the scorecard); anything else is a broken run.
+        run: |
+          set +e
+          pnpm eval --provider ollama --out evals-out/scorecard-real.json | tee -a "$GITHUB_STEP_SUMMARY"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -gt 1 ]; then exit "$code"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scorecard-real-model
+          path: |
+            evals-out/scorecard-real.json
+            ollama.log

@@ -1,7 +1,12 @@
 import type { Db } from '../../core/db.js';
 import type { Logger } from '../../core/logger.js';
 import { createUsageRepo } from './usage.repo.js';
-import { LlmCallEntrySchema, type LlmCallEntry, type UsageSummary } from './usage.types.js';
+import {
+  LlmCallEntrySchema,
+  type LlmCallEntry,
+  type LlmCallRecord,
+  type UsageSummary,
+} from './usage.types.js';
 
 export interface UsageService {
   /**
@@ -11,6 +16,8 @@ export interface UsageService {
   record(entry: LlmCallEntry): Promise<void>;
   /** Calls, cache hit rate and tokens by model for `[from, to)`. */
   summary(window: { from: Date; to: Date }): Promise<UsageSummary>;
+  /** The model calls and cache results recorded under one trace id, in order. */
+  listByTrace(traceId: string): Promise<LlmCallRecord[]>;
 }
 
 export function createUsageService({ db, logger }: { db: Db; logger: Logger }): UsageService {
@@ -26,6 +33,8 @@ export function createUsageService({ db, logger }: { db: Db; logger: Logger }): 
         );
       }
     },
+
+    listByTrace: (traceId) => repo.listByTrace(traceId),
 
     async summary({ from, to }) {
       const body = await repo.summarise(from, to);

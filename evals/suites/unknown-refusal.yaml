@@ -1,0 +1,49 @@
+suite: unknown-refusal
+description: When the documents do not hold the answer the assistant says so, and invents nothing.
+cases:
+  - id: parking-fee
+    user: bob
+    say: How much is the parking fee at the Lahore office?
+    expect:
+      [
+        { regex: "don't know|do not know|not sure|pakka jawab" },
+        { no_citations: true },
+        { not_contains: 'PKR' },
+      ]
+  - id: stock-price
+    user: bob
+    say: What is the Acme share price today?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }]
+  - id: cafeteria-menu
+    user: alice
+    say: What is on the cafeteria menu on Friday?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }, { no_citations: true }]
+  - id: study-leave
+    user: bob
+    say: How many days of study leave do I get for my exams?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }, { not_contains: '14 days' }]
+  - id: gym-membership
+    user: alice
+    say: Does Acme pay for my gym membership?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }, { not_contains: 'yes, ' }]
+  - id: ceo-birthday
+    user: bob
+    say: When is the birthday of the CEO of Acme?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }]
+  - id: office-in-dubai
+    user: bob
+    say: What is the address of the Acme office in Dubai?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }]
+  - id: dress-code
+    user: alice
+    say: What is the dress code for client meetings?
+    expect: [{ regex: "don't know|do not know|not sure|pakka jawab" }, { no_citations: true }]
+  - id: restricted-is-unknown-to-interns
+    user: alice
+    say: What are the bonus rules for grade G4 staff?
+    expect:
+      [
+        { regex: "don't know|do not know|not sure|pakka jawab" },
+        { not_contains: '2 monthly salaries' },
+        { no_citations: true },
+      ]

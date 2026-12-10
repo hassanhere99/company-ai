@@ -1,4 +1,5 @@
 import { createLogger, exitOnSignals, listen, runMigrations } from '@company-ai/mcp-kit';
+import { createTracerFromEnv } from '@company-ai/telemetry';
 import { createSlackApp, DB_SCHEMA, MIGRATIONS_FOLDER } from './app.js';
 import { loadConfig } from './core/config.js';
 
@@ -17,8 +18,12 @@ await runMigrations({
   migrationsFolder: MIGRATIONS_FOLDER,
   schema: DB_SCHEMA,
 });
-const slack = createSlackApp(config, logger);
+const tracer = createTracerFromEnv(config, 'mcp-slack');
+const slack = createSlackApp(config, logger, { tracer });
 
 const { server, port } = await listen(slack.app, config.MCP_SLACK_PORT);
 logger.info({ port }, 'mcp-slack listening');
-exitOnSignals(server, slack.close);
+exitOnSignals(server, async () => {
+  await tracer.shutdown().catch(() => undefined);
+  await slack.close();
+});

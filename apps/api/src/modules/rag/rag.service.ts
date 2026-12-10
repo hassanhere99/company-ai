@@ -5,6 +5,7 @@ import { EmbeddingModelMismatchError } from './rag.errors.js';
 import { createIngestor } from './rag.ingest.js';
 import { createRagRepo } from './rag.repo.js';
 import type {
+  ChunkDescription,
   ChunkScanner,
   IngestOptions,
   IngestSummary,
@@ -38,6 +39,11 @@ export interface RagService {
   readonly embeddingIdentity: string;
   /** Embed a question exactly as `retrieve` does (task prefix included), so the vector can be reused. */
   embedQuery(text: string): Promise<number[]>;
+  /**
+   * Title and section of the chunks with these ids (no text), in the order given. Ids that no longer
+   * exist are left out. For an administrator's trace lookup: which sources did this answer have?
+   */
+  describeChunks(ids: string[]): Promise<ChunkDescription[]>;
 }
 
 export function createRagService({
@@ -67,6 +73,7 @@ export function createRagService({
     generation: () => repo.generation(),
     embeddingIdentity: embedder.identity,
     embedQuery: (text) => embedder.embedQuery(text),
+    describeChunks: (ids) => repo.describeChunks(ids),
 
     async retrieve(query, { roles, k = config.topK, minScore = config.minScore, queryEmbedding }) {
       // Checked before embedding the query: no point asking the model when we must refuse anyway.

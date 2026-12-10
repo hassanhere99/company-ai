@@ -32,6 +32,11 @@ export interface StoredMessage {
   toolCallId: string | null;
   /** Set on tool messages: the tool that produced it. */
   toolName: string | null;
+  /** Set on assistant messages a model wrote: which model, and the router's tier (`small` / `big`). */
+  model: string | null;
+  route: string | null;
+  /** The trace of the request that stored the message; null when tracing was off. */
+  traceId: string | null;
   createdAt: Date;
 }
 
@@ -50,4 +55,14 @@ export interface NewMessage {
   /** For a tool message: the call it answers, and the tool that produced it. */
   toolCallId?: string;
   toolName?: string;
+  /** For assistant messages a model wrote: the model id and the router's tier. */
+  model?: string;
+  route?: string;
+  /** The trace of the HTTP request (any role). */
+  traceId?: string;
+}
+
+/** A stored message with the owner of its conversation: what an administrator's trace lookup needs. */
+export interface MessageWithOwner extends StoredMessage {
+  ownerId: string;
 }

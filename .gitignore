@@ -10,3 +10,6 @@ coverage
 
 # Redis dumps (a local redis-server started in the repo directory writes one)
 dump.rdb
+
+# Real secrets for the production compose file (the *.env.example files next to them are committed)
+infra/secrets/*.env

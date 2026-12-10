@@ -22,11 +22,14 @@ export const auditLog = pgTable(
     decidedBy: text('decided_by').notNull(),
     reason: text('reason'),
     requestId: text('request_id').notNull(),
+    /** The trace of the HTTP request (32 hex chars); null when tracing was off. */
+    traceId: text('trace_id'),
   },
   (t) => [
     check('audit_log_decision_check', sql`${t.decision} in ('allowed', 'denied', 'error')`),
     check('audit_log_decided_by_check', sql`${t.decidedBy} in ('api', 'server')`),
     index('audit_log_user_at_idx').on(t.userSub, t.at),
     index('audit_log_tool_at_idx').on(t.tool, t.at),
+    index('audit_log_trace_id_idx').on(t.traceId),
   ],
 );

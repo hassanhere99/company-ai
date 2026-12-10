@@ -18,7 +18,7 @@ export function registerLeaveTools(
       inputSchema: GetLeaveBalanceArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.balance(caller), onUnexpected),
+    () => runTool('get_leave_balance', () => service.balance(caller), onUnexpected),
   );
 
   mcp.registerTool(
@@ -31,6 +31,6 @@ export function registerLeaveTools(
       // Not read-only: it writes. Idempotent: the same idempotencyKey never writes twice.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    (input) => runTool(() => service.apply(caller, input), onUnexpected),
+    (input) => runTool('apply_leave', () => service.apply(caller, input), onUnexpected),
   );
 }

@@ -109,6 +109,28 @@ describe('audit_log is append-only', () => {
   });
 
   it('the service exposes no way to change or remove a row', () => {
-    expect(Object.keys(audit).sort()).toEqual(['listByUser', 'record']);
+    expect(Object.keys(audit).sort()).toEqual(['listByTrace', 'listByUser', 'record']);
+  });
+});
+
+describe('trace id', () => {
+  it('stores the trace id and lists the decisions of one trace in order', async () => {
+    const traceId = randomUUID().replaceAll('-', '');
+    const sub = `u-${randomUUID()}`;
+    await audit.record(entry(sub, { traceId, tool: 'guardrail.input', decision: 'allowed' }));
+    await audit.record(entry(sub, { traceId }));
+    await audit.record(entry(sub, { traceId: randomUUID().replaceAll('-', '') }));
+    const rows = await audit.listByTrace(traceId);
+    expect(rows.map((r) => r.tool)).toEqual(['guardrail.input', 'hr.get_salary']);
+    expect(rows.every((r) => r.traceId === traceId)).toBe(true);
+    expect((await audit.listByUser(sub)).filter((r) => r.traceId === null)).toHaveLength(0);
+  });
+
+  it('stays append-only: adding a column did not open a way to change a row', async () => {
+    const traceId = randomUUID().replaceAll('-', '');
+    await audit.record(entry(`u-${randomUUID()}`, { traceId }));
+    await expect(
+      db.execute(sql`update audit_log set trace_id = null where trace_id = ${traceId}`),
+    ).rejects.toThrow();
   });
 });

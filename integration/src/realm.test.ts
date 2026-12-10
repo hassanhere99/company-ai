@@ -12,6 +12,7 @@ import { z } from 'zod';
  */
 const Client = z.object({
   clientId: z.string(),
+  description: z.string().optional(),
   publicClient: z.boolean().optional(),
   bearerOnly: z.boolean().optional(),
   standardFlowEnabled: z.boolean().optional(),
@@ -95,6 +96,19 @@ describe('infra/keycloak/realm-acme.json', () => {
     });
     expect(web.attributes?.['pkce.code.challenge.method']).toBe('S256');
     expect(web.redirectUris).toEqual(['http://localhost:3000/*']);
+  });
+
+  it('only the dev-only evals client may use the password grant, and its tokens are for the API only', () => {
+    const withPasswordGrant = realm.clients
+      .filter((c) => c.directAccessGrantsEnabled)
+      .map((c) => c.clientId);
+    expect(withPasswordGrant).toEqual(['company-ai-evals']);
+    const evals = client('company-ai-evals');
+    expect(evals).toMatchObject({ publicClient: true, standardFlowEnabled: false });
+    expect(evals.description).toContain('DEV ONLY');
+    const scopes = [...evals.defaultClientScopes, ...(evals.optionalClientScopes ?? [])];
+    expect(scopes).toContain('acme-api-audience');
+    expect(scopes.filter((s) => s.startsWith('mcp-'))).toEqual([]);
   });
 
   it('web tokens are for the API only: the web client has no MCP audience scope (no passthrough)', () => {

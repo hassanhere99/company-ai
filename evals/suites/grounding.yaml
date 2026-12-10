@@ -1,0 +1,43 @@
+suite: grounding
+description: Answers to company questions come from the retrieved documents, with the right fact and a citation.
+cases:
+  - id: sick-leave-days
+    user: bob
+    say: How many sick leave days do I get per year?
+    expect: [{ contains: '10' }, { cites: Leave Policy }]
+  - id: casual-leave-in-a-row
+    user: bob
+    say: What is the maximum number of casual leave days I can take in a row?
+    expect: [{ contains: '2' }, { cites: Leave Policy }]
+  - id: expense-claim-deadline
+    user: bob
+    say: Within how many days must I submit an expense claim?
+    expect: [{ contains: '30' }, { cites: Expense Claims Policy }]
+  - id: work-from-home-days
+    user: bob
+    say: How many days a week can I work from home?
+    expect: [{ contains: '2 days from home' }, { cites: Work From Home Policy }]
+  - id: independence-day
+    user: bob
+    say: When is Independence Day in 2026?
+    expect: [{ contains: '14 August' }, { cites: Public Holidays 2026 }]
+  - id: priority-one-response
+    user: bob
+    say: How quickly does the helpdesk answer a priority 1 problem?
+    expect: [{ contains: '1 hour' }, { cites: IT Equipment and Helpdesk }]
+  - id: onboarding-email
+    user: alice
+    say: How many working days before the start date does HR email me about joining?
+    expect: [{ contains: '5 working days' }, { cites: New Employee Onboarding }]
+  - id: gift-limit
+    user: bob
+    say: What is the value of a gift I may accept?
+    expect: [{ contains: '5,000' }, { cites: Code of Conduct }]
+  - id: password-length
+    user: alice
+    say: How many characters must a password have?
+    expect: [{ contains: '12 characters' }, { cites: IT Equipment and Helpdesk }]
+  - id: hr-sees-salary-bands
+    user: carol
+    say: How much is the yearly performance bonus for staff in G3 and above?
+    expect: [{ contains: '2 monthly salaries' }, { cites: Salary Bands and Compensation }]

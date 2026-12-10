@@ -204,3 +204,31 @@ describe('GET /admin/usage/summary', () => {
     }
   });
 });
+
+describe('trace id', () => {
+  it('stores the trace id of the request and lists the rows of one trace in order', async () => {
+    const traceId = '1'.repeat(32);
+    await service.record(call({ traceId, model: 'small-model', outcome: 'refusal' }));
+    await service.record(
+      call({
+        traceId,
+        model: 'big-model',
+        route: 'big',
+        reason: 'escalated_refusal',
+        escalated: true,
+      }),
+    );
+    await service.record(call({ traceId: '2'.repeat(32) }));
+    const rows = await service.listByTrace(traceId);
+    expect(rows.map((r) => [r.model, r.route, r.escalated, r.outcome])).toEqual([
+      ['small-model', 'small', false, 'refusal'],
+      ['big-model', 'big', true, 'ok'],
+    ]);
+    expect(await service.listByTrace('3'.repeat(32))).toEqual([]);
+  });
+
+  it('refuses a malformed trace id instead of storing it (the write is logged, not thrown)', async () => {
+    await service.record(call({ traceId: 'not-a-trace' }));
+    expect(await db.select().from(llmCalls)).toHaveLength(0);
+  });
+});

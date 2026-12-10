@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "models": {
+    "MODEL_SMALL": "qwen2.5:1.5b",
+    "MODEL_BIG": "qwen2.5:7b",
+    "EMBED_MODEL": "nomic-embed-text",
+    "EMBED_DOCUMENT_PREFIX": "search_document: ",
+    "EMBED_QUERY_PREFIX": "search_query: "
+  },
+  "router": {
+    "ROUTER_STRONG_SCORE": 0.7,
+    "ROUTER_LONG_MESSAGE_CHARS": 300,
+    "ROUTER_LONG_CONVERSATION_MESSAGES": 8,
+    "ROUTER_MAX_CHUNKS_FOR_SMALL": 3
+  },
+  "cache": { "CACHE_SEMANTIC_THRESHOLD": 0.95 },
+  "retrieval": { "RAG_MIN_SCORE": 0.55 },
+  "prompts": {
+    "SYSTEM_PROMPT_VERSION": "v3",
+    "templatesSha256": "2612bbf15ade66a75a2e86480c80a200fc7ad8b3a2ea1442d696058553b51ae4"
+  }
+}

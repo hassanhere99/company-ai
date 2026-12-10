@@ -261,6 +261,24 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "company-ai-evals",
+      "name": "Acme assistant evals (DEV ONLY)",
+      "description": "DEV ONLY. Public client with the password grant, so `pnpm eval` can get a token for alice, bob, carol and dave without a browser. Never import this client into a real realm: docs/DEPLOY.md.",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["acme-identity", "acme-api-audience"],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "company-ai-api",
       "name": "Acme assistant API",
       "description": "Confidential client. Verifies user tokens and exchanges them (RFC 8693) for MCP server tokens.",

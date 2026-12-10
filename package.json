@@ -13,11 +13,14 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "depcheck": "depcruise apps packages integration --config .dependency-cruiser.cjs",
+    "depcheck": "depcruise apps packages integration evals --config .dependency-cruiser.cjs",
     "format": "prettier --write .",
     "db:generate": "pnpm --filter @company-ai/api db:generate",
     "db:migrate": "pnpm --filter @company-ai/api db:migrate",
-    "rag:ingest": "tsx --env-file-if-exists=.env apps/api/src/ingest-cli.ts"
+    "rag:ingest": "tsx --env-file-if-exists=.env apps/api/src/ingest-cli.ts",
+    "eval": "tsx --env-file-if-exists=.env evals/src/cli.ts",
+    "eval:lock-hash": "tsx evals/src/cli.ts lock-hash",
+    "eval:gate": "tsx evals/src/cli.ts gate"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

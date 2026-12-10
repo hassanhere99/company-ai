@@ -6,7 +6,8 @@ The spec is `docs/PLAN.md`; the "why" of the structure is in `docs/LAYER-0.md`.
 ## Stack
 
 Node 22, TypeScript strict (+ `noUncheckedIndexedAccess`), pnpm workspaces, Hono, Drizzle +
-Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamable HTTP). Local models via Ollama; tests use fakes.
+Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamable HTTP), OpenTelemetry
+(OTLP to Jaeger). Local models via Ollama; tests use fakes.
 
 ## Commands
 
@@ -21,6 +22,9 @@ Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamab
 | `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run)  |
 | `pnpm --filter @company-ai/mcp-hr db:generate`     | generate a migration for one MCP server (`mcp-jira`, `mcp-slack` too)     |
 | `pnpm depcheck`                                    | dependency-cruiser architecture rules                                     |
+| `pnpm eval [--provider fake\|ollama]`              | run the eval suites over HTTP; JSON scorecard + table (`evals/README.md`) |
+| `pnpm eval:lock-hash`                              | hash of `evals/model-lock.json` (baselines are filed under it)            |
+| `pnpm eval:gate --base origin/main`                | the model-change gate: a lock change needs a real baseline, no regression |
 | `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                             |
 | `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                        |
 | `pnpm rag:ingest <dir> [--prune] [--force]`        | embed the markdown policy docs (try `infra/docs`) into the knowledge base |
@@ -47,11 +51,15 @@ apps/web/                 one static chat page (no build step), served at / when
 apps/api/test/            vitest global setup (migrates the test DB)
 packages/contracts/       types/schemas that cross an app boundary (SSE events, MCP tool schemas). No logic.
 packages/oidc/            JWT verification (jose), known roles, and the fake OpenID provider for tests (`/testkit`)
-packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, db, migrations
+packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, db, migrations, request spans
+packages/telemetry/       the narrow Tracer/Span interface, the one OpenTelemetry SDK file, OTEL_* env, in-memory testkit
+evals/                    black-box eval suites, runner, model-lock.json and baselines, the model-change gate;
+                          src/stack/ is the only code in it that may import apps (it starts the system to test)
 integration/              black-box tests: the real API against the real MCP servers (the only place
                           that may import several apps)
-infra/                    docker-compose, `docs/` (the fake Acme policy documents that get ingested)
-docs/                     PLAN.md, LAYER-N.md, adr/
+infra/                    docker-compose (dev) and docker-compose.prod.yml, Caddyfile, `docs/` (the fake Acme policy
+                          documents that get ingested), `secrets/*.env.example`
+docs/                     PLAN.md, LAYER-N.md, DEPLOY.md, adr/
 ```
 
 ## Module map
@@ -73,6 +81,7 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `usage`         | `llm_calls`: one row per model call and per cache hit; `GET /admin/usage/summary` (admin only).                                                                                                                             | `llm_calls`                       |
 | `limits`        | Per-user request token bucket and daily token budget (Redis), per-conversation lock. Fails open if Redis is down.                                                                                                           | none (Redis)                      |
 | `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                                                                                                              | none                              |
+| `traces`        | `GET /admin/messages/:id/trace` (admin only): model, route, prompt, cache result, sources, tool calls, audit rows and the Jaeger link for one stored message. Reads other modules; never returns message text.              | none                              |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
 
@@ -106,7 +115,7 @@ Files appear only when needed. Look at `modules/health` for a working example.
 
 1. A module owns its data. Only its `*.repo.ts` touches its tables; others go through `index.ts`.
 2. Import through `index.ts` only. Never `modules/rag/rag.repo`. (depcheck)
-3. No cycles; direction is `chat -> {tools, rag, prompts, cache, router, usage, limits, guardrails, llm, conversations}
+3. No cycles; direction is `traces -> {conversations, usage, audit, rag}`, `chat -> {tools, rag, prompts, cache, router, usage, limits, guardrails, llm, conversations}
 -> auth -> core`. `core/` never imports `modules/`. (depcheck)
 4. Define once, import everywhere. Never copy a type or function into a second module.
 5. No `utils/`, `helpers/`, `common/` folders. Business meaning goes in a module, plain
@@ -142,6 +151,18 @@ Files appear only when needed. Look at `modules/health` for a working example.
   forwards the user's token (the MCP spec forbids token passthrough): it exchanges it per server
   (RFC 8693). There is no shared secret and no identity header. Authorization rules that matter
   live in each server's service layer; the API's `rbac.yaml` only filters what the model is shown.
+- Tracing: spans are passed explicitly (`span.child(...)`), named after the OpenTelemetry GenAI conventions
+  (`chat <model>`, `execute_tool <name>`), and hold decisions and ids, never prompt, answer, name or email text.
+  Never register a global OpenTelemetry provider (Drizzle would export query parameters through it). Spans record
+  `error.type`, not error messages. Store the trace id with anything an admin may later need to explain.
+- Behaviour-changing settings (models, embed prefixes, router and cache thresholds, `RAG_MIN_SCORE`, prompt
+  templates) live in `evals/model-lock.json`; config defaults read it. Editing a prompt template means updating
+  `prompts.templatesSha256` (`pnpm eval:lock-hash --templates`), which changes the lock hash, which the CI gate
+  holds to a real-model baseline. Every new Ollama call sets `num_ctx` and `num_predict` explicitly.
+- Evals are black box: nothing in `evals/` outside `src/stack/` imports an app. A new rule, tool or guardrail
+  gets a case in the suite it belongs to. A fake-model run only checks the pipeline: never cite it as model quality.
+- Images: every app's `Dockerfile` is built from the repository root; a new runtime file (templates, SQL) must be
+  copied in the Dockerfile and checked in `integration/src/deploy.test.ts`. Never assume a tool exists in an image.
 
 ## How to add a module
 

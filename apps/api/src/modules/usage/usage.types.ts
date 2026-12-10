@@ -16,8 +16,26 @@ export const LlmCallEntrySchema = z.object({
   cacheResult: z.enum(CACHE_RESULTS),
   escalated: z.boolean().default(false),
   outcome: z.enum(CALL_OUTCOMES).default('ok'),
+  /** The trace id of the request (the same as `X-Trace-Id`). */
+  traceId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
 });
 export type LlmCallEntry = z.input<typeof LlmCallEntrySchema>;
+
+/** One stored row, as the trace lookup shows it. */
+export interface LlmCallRecord {
+  model: string;
+  route: string | null;
+  reason: string;
+  promptTokens: number;
+  completionTokens: number;
+  latencyMs: number;
+  cacheResult: string;
+  escalated: boolean;
+  outcome: string;
+}
 
 export interface ModelUsage {
   model: string;

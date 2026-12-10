@@ -13,6 +13,8 @@ export interface GuardrailAuditContext {
   userId: string;
   roles: Role[];
   requestId: string;
+  /** The request's trace id, so the audit row can be found from a trace and the other way round. */
+  traceId?: string | undefined;
 }
 
 export function recordGuardrail(
@@ -27,6 +29,7 @@ export function recordGuardrail(
     tool: `guardrail.${stage}`,
     decidedBy: 'api',
     requestId: ctx.requestId,
+    ...(ctx.traceId ? { traceId: ctx.traceId } : {}),
     ...entry,
   });
 }
