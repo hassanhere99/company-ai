@@ -19,7 +19,9 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
     (never the raw data), and `failure` (`unknown_tool`, `invalid_arguments`, `timeout`, `tool_error`,
     `unavailable`). Raw error text (hosts, ports) is logged, never returned.
   - `status()`: per-server `{ name, ok, toolCount }`, for `/health/ready`.
-  - `pending`: `create(...)` and `consume(actionId, userId)`.
+  - `kindOf(name)`: `'read' | 'write'`, or undefined for an unknown tool (the router counts them).
+  - `pending`: `create(...)`, `peek(actionId, userId)` (same checks as `consume`, changes nothing:
+    the confirm flow peeks, takes the conversation lock, then consumes) and `consume(actionId, userId)`.
 - **Names**: registry names are `<server>.<tool>`; models see `<server>__<tool>` (translated by
   `llm`, see its README). Discovery skips, with a warning, any tool whose wire name is invalid
   (`^[a-zA-Z0-9_-]{1,64}$`), not reversible, or equal to one already kept. Text written to the model

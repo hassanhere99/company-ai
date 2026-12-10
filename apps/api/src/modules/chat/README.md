@@ -3,7 +3,7 @@
 `POST /chat`: takes a question, streams the answer as server-sent events. `POST /chat/confirm`:
 approves or rejects a write action the model proposed.
 
-- **Public API** (`index.ts`): `createChatService({ llm, conversations, model, toolModel, tools?, auth, audit, guardrails, maxToolIterations, prompts, rag, persona, contextBudgetTokens, now? })`,
+- **Public API** (`index.ts`): `createChatService({ llm, conversations, smallModel, bigModel, routerConfig, cache?, usage?, limits?, tools?, auth, audit, guardrails, maxToolIterations, prompts, rag, persona, contextBudgetTokens, now? })`,
   `createChatRoutes(service)`.
 - **Request**: `{ conversationId?: uuid, message: 1-4000 chars }` (`ChatRequestSchema` in
   `@company-ai/contracts`). Body limit 64 KB. Bad input is a 400, a foreign or unknown
@@ -15,7 +15,7 @@ approves or rejects a write action the model proposed.
   `error` (`code`, safe `message`) or `confirmation_required` (`actionId`, `tool`, `argsSummary`,
   `expiresAt`: a write action is waiting for a human).
 - **Tool loop** (`chat.loop.ts`): with tools up, the model gets them and `MODEL_BIG` answers (small
-  models call tools badly; layer 7's router refines this). Up to `TOOL_MAX_ITERATIONS` (5) model
+  models call tools badly; the layer 7 router keeps that rule: small means no tools shown). Up to `TOOL_MAX_ITERATIONS` (5) model
   calls; then `error tool_loop_limit`. Per call: arguments are checked with the shared zod schema
   first; unknown tool, invalid arguments, tool errors and timeouts all go back to the model as the
   tool's result so it can correct itself. A **read** tool runs at once. A **write** tool never runs
@@ -73,10 +73,20 @@ approves or rejects a write action the model proposed.
 - **Retrieval failures** end the stream with an `error` event (`knowledge_base_unavailable` when the
   embedding model changed and documents need re-ingesting, else `llm_*`). The model is never asked
   to answer without its context.
-- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `auth`, `audit`, `guardrails`, `identity`, `core`. **Owns tables**: none.
+- **Layer 7 pipeline** (`chat.service.ts`, `chat.loop.ts`, `chat.replay.ts`): auth, rate limit
+  (429 + `Retry-After`), conversation lock (409 `conversation_busy`), input guardrails, cache lookup,
+  retrieval, `route()`, model/tool loop, output guard, cache store. A hit is replayed as `token`
+  events plus citations through the output guard, stored as a message with `cached = true`, and ends
+  with `done` `cached: true`. The small model's first 300 characters are held back while strong
+  context exists, so a refusal or empty answer can be retried once on the big model before the client
+  saw anything. Every model call and every hit writes a `llm_calls` row. `/chat/confirm` takes the same
+  lock. A follow-up turn, a tool turn, flagged input or an interrupted answer is never cached.
+- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `auth`, `audit`, `guardrails`, `cache`, `router`, `usage`, `limits`, `identity`, `core`. **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/chat` (real Postgres, `FakeProvider`;
   `chat.rag.test.ts` ingests `infra/docs` and checks grounding, citations and ACLs;
   `chat.tools.test.ts` runs the loop against real MCP servers on random ports: read tool, confirm,
   reject, expiry, other user, double-click race, invalid arguments, timeout, loop cap;
   `chat.guardrails.test.ts`: blocked and flagged messages, the classifier failing open, a poisoned
   document and a poisoned tool output).
+  `chat.cache.test.ts`, `chat.router.test.ts`, `chat.limits.test.ts` and `chat.problem.test.ts` cover layer 7
+  (`chat.pipeline.testkit.ts` builds the whole pipeline with a scripted model).

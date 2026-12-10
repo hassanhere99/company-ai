@@ -38,3 +38,5 @@ One interface for "something that answers", with a real and a fake implementatio
   `num_predict` on every chat; without them Ollama silently truncates the front of long prompts).
 - **Depends on**: `@company-ai/contracts` (the `Usage` type). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/llm` (Ollama against a mocked `fetch`).
+- `FakeRule.model`: the rule matches only requests for that model id (script the small and the big
+  model differently, or swap in a worse one).
