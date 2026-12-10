@@ -20,11 +20,11 @@ afterAll(async () => {
   await idp.close();
 });
 
-async function call(email: string, name: string, args: Record<string, unknown>) {
+async function call(email: string, name: string, args: Record<string, unknown>, roles?: string[]) {
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(
     new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: `Bearer ${await tokenFor(idp, email)}` } },
+      requestInit: { headers: { authorization: `Bearer ${await tokenFor(idp, email, roles)}` } },
     }),
   );
   try {
@@ -32,6 +32,7 @@ async function call(email: string, name: string, args: Record<string, unknown>) 
     return {
       isError: result.isError === true,
       text: (result.content as { text: string }[])[0]?.text ?? '',
+      kind: result._meta?.['acme/error'],
     };
   } finally {
     await client.close();
@@ -71,6 +72,22 @@ describe('jira MCP server', () => {
     expect(JSON.parse(second.text)).toMatchObject({ replayed: true });
     const mine = JSON.parse((await call(me, 'list_my_tickets', {})).text) as unknown[];
     expect(mine).toHaveLength(1);
+  });
+
+  it('policy: an intern may not open a high-priority ticket, but may open a low one', async () => {
+    const me = newEmail();
+    const ticket = (priority: string) => ({
+      summary: 'Laptop slow',
+      description: 'Takes ten minutes to boot',
+      priority,
+      idempotencyKey: newKey(),
+    });
+    const high = await call(me, 'create_ticket', ticket('high'), ['intern']);
+    expect(high).toMatchObject({ isError: true, kind: 'forbidden' });
+    expect(high.text).toMatch(/forbidden/i);
+    expect((await call(me, 'create_ticket', ticket('low'), ['intern'])).isError).toBe(false);
+    expect((await call(me, 'create_ticket', ticket('high'), ['employee'])).isError).toBe(false);
+    expect(JSON.parse((await call(me, 'list_my_tickets', {})).text)).toHaveLength(2);
   });
 
   it('rejects arguments that break the schema', async () => {

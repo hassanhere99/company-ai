@@ -1,3 +1,4 @@
+import { ERROR_KIND_META_KEY, FORBIDDEN_KIND } from '@company-ai/contracts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -11,6 +12,8 @@ export interface RemoteTool {
 
 export interface RemoteResult {
   isError: boolean;
+  /** The server refused: the caller is not allowed (a policy decision, not a failure). */
+  forbidden?: boolean;
   content: { type: string; text?: string }[];
 }
 
@@ -84,6 +87,7 @@ export function createMcpConnector(): McpConnector {
           const result = await client.callTool(call, undefined, { signal, timeout: timeoutMs });
           return {
             isError: result.isError === true,
+            forbidden: result._meta?.[ERROR_KIND_META_KEY] === FORBIDDEN_KIND,
             content: Array.isArray(result.content)
               ? (result.content as { type: string; text?: string }[])
               : [],

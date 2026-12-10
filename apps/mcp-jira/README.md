@@ -11,5 +11,7 @@ The helpdesk as an MCP server (Streamable HTTP, `POST /mcp`). Same shape and rul
 
 - **Idempotent**: `unique(reporter_email, idempotency_key)` (tested, including 8 concurrent calls).
 - **Caller identity** comes only from the verified token (issuer, `aud=mcp-jira`); 401 otherwise.
+- **Policy** (invented for this project, in `tickets.service.ts`): interns may not open
+  high-priority tickets (`forbidden`).
 - **Config**: `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL?`, `MCP_JIRA_AUDIENCE`, `MCP_JIRA_PORT` (3102). Migrates itself at startup.
 - **Test**: `pnpm test apps/mcp-jira`.

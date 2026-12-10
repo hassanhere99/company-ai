@@ -1,11 +1,12 @@
 # salary
 
-Monthly salaries and the MCP tool `get_salary`.
+Monthly salaries and the MCP tools `get_salary` and `get_my_salary`.
 
-- **Public API** (`index.ts`): `createSalaryService({ db, employees })` with `get(email)` and
-  `set(salary)`; `registerSalaryTools(mcp, { service, logger })`.
-- **Known gap, on purpose (layer 4)**: `get` never asks who is calling. Any caller with the service
-  token can read anyone's salary. Layer 5 adds the check here, in the server that owns the data.
+- **Public API** (`index.ts`): `createSalaryService({ db, employees })` with `get(caller, email)`,
+  `getMine(caller)` and `set(salary)`; `registerSalaryTools(mcp, { service, caller, logger })`.
+- **Policy (layer 5, here, where the data is)**: `get` is allowed for the roles `hr` and `admin`, or
+  when `email` is the caller's own. Otherwise `ForbiddenError`, with the same message whether or not
+  the person exists. `getMine` needs only an identity. Roles come from the verified token.
 - **Owns tables**: `hr.salaries`. Only `salary.repo.ts` queries it.
 - **Depends on**: `employees`, `@company-ai/contracts`, `@company-ai/mcp-kit`.
-- **Test**: through the tool, in `apps/mcp-hr/src/app.test.ts` (the labelled known-gap test).
+- **Test**: through the tool, in `apps/mcp-hr/src/app.test.ts` and the integration test `integration/src/rbac.test.ts`.

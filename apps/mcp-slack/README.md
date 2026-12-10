@@ -10,5 +10,7 @@ in `slack.messages`, in the Postgres schema **`slack`** with its own `drizzle/` 
 
 - **Idempotent**: `unique(author_email, idempotency_key)` (tested, including 8 concurrent calls).
 - **Caller identity** comes only from the verified token (issuer, `aud=mcp-slack`); 401 otherwise.
+- **Policy** (invented for this project, in `messages.service.ts`): interns may not post to
+  `#general`; only hr and admin may post to `#announcements` (`forbidden`).
 - **Config**: `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL?`, `MCP_SLACK_AUDIENCE`, `MCP_SLACK_PORT` (3103). Migrates itself at startup.
 - **Test**: `pnpm test apps/mcp-slack`.

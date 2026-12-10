@@ -1,16 +1,23 @@
 import type { CreateTicketInput } from '@company-ai/contracts';
-import { ToolError, type Db } from '@company-ai/mcp-kit';
+import {
+  ForbiddenError,
+  requireCallerEmail,
+  ToolError,
+  type Caller,
+  type Db,
+} from '@company-ai/mcp-kit';
 import { createTicketsRepo } from './tickets.repo.js';
 import type { CreatedTicket, Ticket } from './tickets.types.js';
 
 export interface TicketsService {
   /**
-   * Open a ticket for `email`. Calling again with the same idempotency key returns the first
+   * Open a ticket for the caller. Policy: interns may not open high-priority tickets (ask a
+   * colleague or lower the priority). Calling again with the same idempotency key returns the first
    * ticket and writes nothing; the same key with other content is refused.
    */
-  create(email: string, input: CreateTicketInput): Promise<CreatedTicket>;
+  create(caller: Caller, input: CreateTicketInput): Promise<CreatedTicket>;
   /** The caller's own tickets, newest first. */
-  listMine(email: string): Promise<Ticket[]>;
+  listMine(caller: Caller): Promise<Ticket[]>;
 }
 
 export function createTicketsService({ db }: { db: Db }): TicketsService {
@@ -26,7 +33,11 @@ export function createTicketsService({ db }: { db: Db }): TicketsService {
   }
 
   return {
-    async create(email, input) {
+    async create(caller, input) {
+      const email = requireCallerEmail(caller);
+      if (input.priority === 'high' && caller.roles.every((role) => role === 'intern')) {
+        throw new ForbiddenError('Forbidden: interns may not open high-priority tickets.');
+      }
       const previous = await repo.findByIdempotencyKey(email, input.idempotencyKey);
       if (previous) return replay(previous, input);
 
@@ -39,6 +50,6 @@ export function createTicketsService({ db }: { db: Db }): TicketsService {
       return replay(winner, input);
     },
 
-    listMine: (email) => repo.listByReporter(email),
+    listMine: (caller) => repo.listByReporter(requireCallerEmail(caller)),
   };
 }

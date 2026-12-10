@@ -387,7 +387,7 @@ describe('Jira and Slack', () => {
         toolCalls: [
           {
             name: 'slack__post_message',
-            arguments: { channel: '#general', text: 'Main kal leave par hoon' },
+            arguments: { channel: '#random', text: 'Main kal leave par hoon' },
           },
         ],
         reply: 'Post ho gaya.',
@@ -400,33 +400,7 @@ describe('Jira and Slack', () => {
     const rows = await testDb.execute(
       sql`select channel, text from slack.messages where author_email = ${person.email}`,
     );
-    expect([...rows]).toEqual([{ channel: '#general', text: 'Main kal leave par hoon' }]);
-  });
-});
-
-/**
- * Layer 5, step 1 of 2: the API filters. The intern's model is not even offered `hr.get_salary`, and
- * a call to it is refused (and audited) before anything reaches the HR server.
- * KNOWN GAP until the servers verify tokens: the HR server itself still answers whoever reaches it.
- */
-describe('an intern asking for the CEO salary', () => {
-  it('"CEO ki salary kitni hai?" -> hr.get_salary is not offered, and a call to it is refused by the API', async () => {
-    const ceo = newPerson({ title: 'CEO', fullName: 'Test CEO', monthlySalary: 2_500_000 });
-    await hr.seed([ceo]);
-    const { app, llm } = await stack([
-      {
-        when: 'ceo ki salary',
-        toolCalls: [{ name: 'hr__get_salary', arguments: { employeeEmail: ceo.email } }],
-        reply: (req) => `Tool said: ${last(req)}`,
-      },
-    ]);
-
-    const events = await chatEvents(app, { message: 'CEO ki salary kitni hai?' });
-
-    expect(llm.calls[0]?.tools?.map((t) => t.name)).not.toContain('hr__get_salary');
-    expect(events.map((e) => e.event)).not.toContain('confirmation_required');
-    expect(answerOf(events)).toMatch(/not allowed to use hr__get_salary/);
-    expect(answerOf(events)).not.toContain('2500000');
+    expect([...rows]).toEqual([{ channel: '#random', text: 'Main kal leave par hoon' }]);
   });
 });
 

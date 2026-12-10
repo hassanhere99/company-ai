@@ -1,5 +1,5 @@
 import { ApplyLeaveInputSchema, GetLeaveBalanceArgsSchema } from '@company-ai/contracts';
-import { requireCallerEmail, runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
+import { runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { LeaveService } from './leave.service.js';
 
@@ -18,7 +18,7 @@ export function registerLeaveTools(
       inputSchema: GetLeaveBalanceArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.balance(requireCallerEmail(caller)), onUnexpected),
+    () => runTool(() => service.balance(caller), onUnexpected),
   );
 
   mcp.registerTool(
@@ -31,6 +31,6 @@ export function registerLeaveTools(
       // Not read-only: it writes. Idempotent: the same idempotencyKey never writes twice.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    (input) => runTool(() => service.apply(requireCallerEmail(caller), input), onUnexpected),
+    (input) => runTool(() => service.apply(caller, input), onUnexpected),
   );
 }

@@ -99,3 +99,10 @@ export const MCP_TOOL_ARGS = {
   'jira.list_my_tickets': ListMyTicketsArgsSchema,
   'slack.post_message': PostMessageArgsSchema,
 } as const;
+
+/**
+ * An MCP server marks a refusal (as opposed to any other tool error) by putting this key and value
+ * in the error result's `_meta`. The API reads it to audit the call as "denied by the server".
+ */
+export const ERROR_KIND_META_KEY = 'acme/error';
+export const FORBIDDEN_KIND = 'forbidden';

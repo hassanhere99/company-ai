@@ -252,7 +252,12 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
           { token, requestId: ctx.requestId, signal, timeoutMs: deps.timeoutMs },
         );
         const text = textOf(result.content);
-        return outcome(result.isError ? 'tool_error' : undefined, text);
+        const failure = result.isError
+          ? result.forbidden
+            ? 'forbidden'
+            : 'tool_error'
+          : undefined;
+        return outcome(failure, text);
       } catch (err) {
         if (timeout.aborted) {
           logger.warn({ tool: tool.name, timeoutMs: deps.timeoutMs }, 'tool call timed out');

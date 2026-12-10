@@ -12,6 +12,10 @@ their own `drizzle/` migrations and history table (`hr.__drizzle_migrations`).
 | `get_salary`        | read  | `{employeeEmail}`: the monthly salary of anyone. **No authz yet.**   |
 | `get_my_salary`     | read  | The caller's own monthly salary (no arguments).                      |
 
+- **Authorization lives in the service** (layer 5): `get_salary` is for hr/admin or the person
+  themselves; leave tools are self-service only (the caller is the employee; no argument names
+  anyone else) and need a known role. A refusal is a `forbidden` tool error that never says whether
+  the target exists.
 - **Rules live in the service**, not only in the schema: end before start, dates in the past, no
   working days, casual over 2 days, and a request beyond the balance are all rejected. The
   balance check is one conditional `UPDATE` in the same transaction as the insert, so concurrent

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createApp, createLogger, loadConfig } from '@company-ai/api';
+import { createApp, createIngestApp, createLogger, loadConfig } from '@company-ai/api';
 import type { LLMProvider } from '@company-ai/api';
 import { createHrApp } from '@company-ai/mcp-hr';
 import type { DemoPerson } from '@company-ai/mcp-hr';
@@ -126,6 +126,8 @@ export async function startApi(options: {
   servers: { name: string; url: string }[];
   /** Seconds a human has to approve. */
   confirmTtlSeconds?: number;
+  /** Extra configuration, e.g. RAG_MIN_SCORE (the fake embedder scores lower than a real model). */
+  env?: Record<string, string>;
 }) {
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -144,27 +146,58 @@ export async function startApi(options: {
     TOOL_TIMEOUT_MS: '5000',
     TOOL_CONFIRM_TTL_SECONDS: String(options.confirmTtlSeconds ?? 300),
     MCP_DISCOVERY_RETRY_MS: '100',
+    ...options.env,
   });
   const api = createApp(config, createLogger(config), { llm: options.llm });
   await api.start();
 
-  const sub = `user-${randomUUID()}`;
-  const token = await options.idp.userToken({
-    sub,
+  /** The app as one person's browser would call it: every request carries their API token. */
+  const asUser = async (user: { sub?: string; email: string; name?: string; roles: string[] }) => {
+    const sub = user.sub ?? `user-${randomUUID()}`;
+    const token = await options.idp.userToken({
+      sub,
+      email: user.email,
+      name: user.name,
+      roles: user.roles,
+    });
+    const app = {
+      request: (path: string, init: RequestInit = {}) =>
+        api.app.request(path, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string> | undefined),
+            authorization: `Bearer ${token}`,
+          },
+        }),
+    };
+    return { app, sub, token };
+  };
+  const self = await asUser({
     email: options.person.email,
     name: options.person.fullName,
     roles: options.roles ?? ['intern'],
   });
-  /** The app as the person's browser would call it: every request carries their API token. */
-  const app = {
-    request: (path: string, init: RequestInit = {}) =>
-      api.app.request(path, {
-        ...init,
-        headers: {
-          ...(init.headers as Record<string, string> | undefined),
-          authorization: `Bearer ${token}`,
-        },
-      }),
-  };
-  return { ...api, app, sub, token };
+  return { ...api, app: self.app, sub: self.sub, token: self.token, asUser };
+}
+
+/** Put `infra/docs` into the knowledge base with the fake embedder (what the API under test uses). */
+export async function ingestKnowledgeBase(): Promise<void> {
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    LOG_LEVEL: 'silent',
+    DATABASE_URL: TEST_DATABASE_URL,
+    REDIS_URL: TEST_REDIS_URL,
+    LLM_PROVIDER: 'fake',
+    AUTH_MODE: 'dev',
+  });
+  const ingest = createIngestApp(config);
+  try {
+    const summary = await ingest.rag.ingest(
+      fileURLToPath(new URL('../../infra/docs', import.meta.url)),
+    );
+    if (summary.failed.length > 0)
+      throw new Error(`ingest failed: ${JSON.stringify(summary.failed)}`);
+  } finally {
+    await ingest.close();
+  }
 }

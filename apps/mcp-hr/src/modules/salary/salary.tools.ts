@@ -1,5 +1,5 @@
 import { GetMySalaryArgsSchema, GetSalaryArgsSchema } from '@company-ai/contracts';
-import { requireCallerEmail, runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
+import { runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { SalaryService } from './salary.service.js';
 
@@ -16,7 +16,7 @@ export function registerSalaryTools(
       inputSchema: GetSalaryArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    ({ employeeEmail }) => runTool(() => service.get(employeeEmail), onUnexpected),
+    ({ employeeEmail }) => runTool(() => service.get(caller, employeeEmail), onUnexpected),
   );
 
   mcp.registerTool(
@@ -26,6 +26,6 @@ export function registerSalaryTools(
       inputSchema: GetMySalaryArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.get(requireCallerEmail(caller)), onUnexpected),
+    () => runTool(() => service.getMine(caller), onUnexpected),
   );
 }

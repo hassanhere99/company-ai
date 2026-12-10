@@ -42,3 +42,4 @@ export {
   type PostMessageInput,
   type TicketPriority,
 } from './mcp-tools.js';
+export { ERROR_KIND_META_KEY, FORBIDDEN_KIND } from './mcp-tools.js';
