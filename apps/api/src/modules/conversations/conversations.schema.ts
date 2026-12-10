@@ -55,7 +55,20 @@ export const messages = pgTable(
     toolCallId: text('tool_call_id'),
     /** On a tool message: the tool that produced the content. */
     toolName: text('tool_name'),
+    /**
+     * The model that wrote this answer (assistant messages). Null on user and tool messages, and on a
+     * refusal that no model produced. With the prompt hash and `trace_id` this is the answer to
+     * "why did it say that yesterday": which model, told what, in which trace.
+     */
+    model: text('model'),
+    /** `small` or `big` (the router's tier). Null on a replay from the cache and on non-answers. */
+    route: text('route'),
+    /** The trace (32 hex chars) of the HTTP request that stored this message. Null when tracing is off. */
+    traceId: text('trace_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('messages_conversation_seq_idx').on(t.conversationId, t.seq)],
+  (t) => [
+    index('messages_conversation_seq_idx').on(t.conversationId, t.seq),
+    index('messages_trace_id_idx').on(t.traceId),
+  ],
 );

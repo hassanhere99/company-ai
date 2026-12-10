@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ChatRequest, Role, SseEvent } from '@company-ai/contracts';
 import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
+import type { Span } from '../../core/telemetry.js';
 import type { AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { CacheLookup, CacheService } from '../cache/index.js';
@@ -30,6 +31,7 @@ import {
   type LoopDeps,
   type ModelCallInfo,
   type Progress,
+  whoWroteIt,
 } from './chat.loop.js';
 import { replayThroughGuard } from './chat.replay.js';
 
@@ -99,6 +101,8 @@ export interface ChatService {
     /** This request's access token, exchanged for the MCP servers' own tokens when a tool runs. */
     userToken: string;
     request: ChatRequest;
+    /** The request's root span: every step of the turn is a child of it, and its trace id is stored. */
+    span: Span;
     /** Aborted when the client disconnects. */
     signal: AbortSignal;
     logger: Logger;
@@ -119,6 +123,8 @@ export interface ChatService {
     requestId: string;
     actionId: string;
     approve: boolean;
+    /** The confirming request's root span. */
+    span: Span;
     signal: AbortSignal;
     logger: Logger;
   }): Promise<ChatTurn>;
@@ -157,7 +163,13 @@ export function createChatService({
   /** Run the loop and turn any failure into the stream's last event, saving what was written. */
   async function* guarded(
     loop: (progress: Progress) => AsyncGenerator<SseEvent>,
-    ctx: { userId: string; conversationId: string; signal: AbortSignal; logger: Logger },
+    ctx: {
+      userId: string;
+      conversationId: string;
+      traceId: string | undefined;
+      signal: AbortSignal;
+      logger: Logger;
+    },
     promptTrace: { version: string; hash: string },
     contextChunkIds: () => string[],
   ): AsyncGenerator<SseEvent> {
@@ -175,6 +187,7 @@ export function createChatService({
             interrupted: true,
             prompt: promptTrace,
             contextChunkIds: contextChunkIds(),
+            ...whoWroteIt(ctx, progress),
           })
           .catch((saveErr: unknown) =>
             logger.error({ err: saveErr, conversationId }, 'saving partial answer failed'),
@@ -212,6 +225,7 @@ export function createChatService({
       userId: string;
       requestId: string;
       conversationId: string;
+      traceId: string | undefined;
       cacheResult: 'miss' | 'skipped';
     }) =>
     async (call: ModelCallInfo): Promise<void> => {
@@ -230,6 +244,7 @@ export function createChatService({
           cacheResult: ctx.cacheResult,
           escalated: call.escalated,
           outcome: call.outcome,
+          ...(ctx.traceId ? { traceId: ctx.traceId } : {}),
         }),
         limits?.recordTokens(ctx.userId, tokens),
       ]);
@@ -240,6 +255,7 @@ export function createChatService({
     userToken: string;
     roles: Role[];
     requestId: string;
+    traceId: string | undefined;
     conversationId: string;
     turn: Turn;
     signal: AbortSignal;
@@ -261,7 +277,19 @@ export function createChatService({
   });
 
   return {
-    async start({ userId, userName, email, userToken, roles, requestId, request, signal, logger }) {
+    async start({
+      userId,
+      userName,
+      email,
+      userToken,
+      roles,
+      requestId,
+      request,
+      span,
+      signal,
+      logger,
+    }) {
+      const traceId = span.traceId;
       // Before any work: a user over their limit costs a Redis call, not a database or a model call.
       await limits?.checkRequest(userId);
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
@@ -276,6 +304,7 @@ export function createChatService({
         await conversations.append(userId, conversationId, {
           role: 'user',
           content: request.message,
+          ...(traceId ? { traceId } : {}),
         });
 
         const prompt = prompts.render({
@@ -292,7 +321,7 @@ export function createChatService({
         };
         /** Chunks the model was shown, in citation order. Stored with the answer. */
         let contextChunkIds: string[] = [];
-        const auditCtx = { userId, roles, requestId };
+        const auditCtx = { userId, roles, requestId, traceId };
 
         async function* events(progress: Progress): AsyncGenerator<SseEvent> {
           const startedAt = performance.now();
@@ -316,6 +345,7 @@ export function createChatService({
               content: refusal,
               prompt: promptTrace,
               contextChunkIds: [],
+              ...(traceId ? { traceId } : {}),
             });
             for (const piece of refusal.match(/\S+\s*/g) ?? []) {
               yield { event: 'token', data: { text: piece } };
@@ -388,6 +418,9 @@ export function createChatService({
                 cached: true,
                 prompt: promptTrace,
                 contextChunkIds: hit.citations.map((c) => c.chunkId),
+                // The model that wrote the cached text; no router tier, nothing was routed.
+                model: hit.model,
+                ...(traceId ? { traceId } : {}),
               });
               await usage?.record({
                 requestId,
@@ -399,6 +432,7 @@ export function createChatService({
                 completionTokens: 0,
                 latencyMs: Math.round(performance.now() - startedAt),
                 cacheResult: hit.kind,
+                ...(traceId ? { traceId } : {}),
               });
               yield {
                 event: 'done',
@@ -477,6 +511,7 @@ export function createChatService({
               userToken,
               roles,
               requestId,
+              traceId,
               conversationId,
               turn,
               signal,
@@ -529,7 +564,7 @@ export function createChatService({
             lock,
             guarded(
               events,
-              { userId, conversationId, signal, logger },
+              { userId, conversationId, traceId, signal, logger },
               promptTrace,
               () => contextChunkIds,
             ),
@@ -541,7 +576,18 @@ export function createChatService({
       }
     },
 
-    async confirm({ userId, userToken, roles, requestId, actionId, approve, signal, logger }) {
+    async confirm({
+      userId,
+      userToken,
+      roles,
+      requestId,
+      actionId,
+      approve,
+      span,
+      signal,
+      logger,
+    }) {
+      const traceId = span.traceId;
       if (!tools) throw AppError.notFound('Action not found');
       await limits?.checkRequest(userId);
       // The same lock as a new message in that conversation: an approval must not run while a turn is
@@ -582,6 +628,7 @@ export function createChatService({
                     userToken,
                     roles,
                     requestId,
+                    traceId,
                     conversationId,
                     // The same markers and canary as the request that proposed the action.
                     turn: guardrails.newTurn(state.data.guard),
@@ -607,7 +654,7 @@ export function createChatService({
                   },
                   progress,
                 ),
-              { userId, conversationId, signal, logger },
+              { userId, conversationId, traceId, signal, logger },
               state.data.prompt,
               () => state.data.contextChunkIds,
             ),

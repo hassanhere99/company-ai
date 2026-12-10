@@ -14,6 +14,8 @@ export interface AuditService {
   record(entry: AuditEntry): Promise<void>;
   /** A person's most recent decisions, newest first. */
   listByUser(userSub: string, limit?: number): Promise<AuditRecord[]>;
+  /** Every decision recorded under one trace id, in order. */
+  listByTrace(traceId: string): Promise<AuditRecord[]>;
 }
 
 export function createAuditService({ db, logger }: { db: Db; logger: Logger }): AuditService {
@@ -30,5 +32,6 @@ export function createAuditService({ db, logger }: { db: Db; logger: Logger }): 
       }
     },
     listByUser: (userSub, limit = 50) => repo.listByUser(userSub, limit),
+    listByTrace: (traceId) => repo.listByTrace(traceId),
   };
 }

@@ -29,7 +29,12 @@ export const llmCalls = pgTable(
     escalated: boolean('escalated').notNull().default(false),
     /** `ok`, `refusal` (the small model gave up), `empty`, or `error`. */
     outcome: text('outcome').notNull().default('ok'),
+    /** The trace of the HTTP request (32 hex chars); null when tracing was off. */
+    traceId: text('trace_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('llm_calls_created_at_idx').on(t.createdAt)],
+  (t) => [
+    index('llm_calls_created_at_idx').on(t.createdAt),
+    index('llm_calls_trace_id_idx').on(t.traceId),
+  ],
 );

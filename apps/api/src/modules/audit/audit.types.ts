@@ -23,11 +23,17 @@ export const AuditEntrySchema = z.object({
   reason: z.string().max(200).optional(),
   /** The HTTP request id, to find the log lines of the same request. */
   requestId: z.string().min(1),
+  /** The trace id of the request (the same as `X-Trace-Id`): the link from a decision to its spans. */
+  traceId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
 });
 export type AuditEntry = z.infer<typeof AuditEntrySchema>;
 
-export interface AuditRecord extends Omit<AuditEntry, 'reason'> {
+export interface AuditRecord extends Omit<AuditEntry, 'reason' | 'traceId'> {
   id: string;
   at: Date;
   reason: string | null;
+  traceId: string | null;
 }

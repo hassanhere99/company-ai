@@ -97,6 +97,8 @@ export interface LoopDeps {
   /** Every tool-call decision is recorded here. */
   audit: Pick<AuditService, 'record'>;
   requestId: string;
+  /** The trace id of this request; stored on every row the turn writes. Undefined when tracing is off. */
+  traceId?: string | undefined;
   conversationId: string;
   /** This request's data markers, canary and output guard. */
   turn: Turn;
@@ -166,8 +168,9 @@ export interface Progress {
   leaked: boolean;
   /** The model answered and the answer was stored: the loop ended with `done` (a leak refusal is not that). */
   completed: boolean;
-  /** The model that wrote the final answer. */
+  /** The model that wrote the final answer, and the router's tier it ran as. */
   model?: string;
+  tier?: ModelTier;
 }
 
 export function newProgress(): Progress {
@@ -315,6 +318,21 @@ async function* callModel(
   return result();
 }
 
+/**
+ * What an assistant message records about its origin: the model that wrote it, the router's tier and
+ * the trace of the request. With the prompt hash, any answer can be traced back to all three.
+ */
+export function whoWroteIt(
+  deps: { traceId?: string | undefined },
+  progress: Pick<Progress, 'model' | 'tier'>,
+) {
+  return {
+    ...(progress.model ? { model: progress.model } : {}),
+    ...(progress.tier ? { route: progress.tier } : {}),
+    ...(deps.traceId ? { traceId: deps.traceId } : {}),
+  };
+}
+
 const DECLINED =
   'The user declined this action. It was NOT carried out. Do not try it again unless they ask; ' +
   'acknowledge it briefly and ask if they want something else.';
@@ -375,6 +393,9 @@ export async function* runToolLoop(
         const model = tier === 'big' ? deps.bigModel : deps.smallModel;
         const mayEscalate = tier === 'small' && !escalated;
         progress.partialAnswer = '';
+        // Set before the call: a partial answer saved after a failure still names its model.
+        progress.model = model;
+        progress.tier = tier;
         attempt = yield* callModel(
           deps,
           transcript,
@@ -413,7 +434,6 @@ export async function* runToolLoop(
           continue;
         }
         if (attempt.error) throw attempt.error;
-        progress.model = model;
         break;
       }
       const { calls } = attempt;
@@ -446,6 +466,7 @@ export async function* runToolLoop(
           content: progress.partialAnswer,
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
+          ...whoWroteIt(deps, progress),
         });
         yield {
           event: 'done',
@@ -462,6 +483,7 @@ export async function* runToolLoop(
           content: progress.partialAnswer,
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
+          ...whoWroteIt(deps, progress),
         });
         progress.completed = true;
         yield {
@@ -497,6 +519,7 @@ export async function* runToolLoop(
           tool: call.name.slice(0, 100),
           args,
           requestId: deps.requestId,
+          ...(deps.traceId ? { traceId: deps.traceId } : {}),
           ...decided,
         });
 
@@ -603,6 +626,7 @@ export async function* runToolLoop(
       content: round.assistantText,
       toolCalls: round.calls,
       prompt: start.prompt,
+      ...whoWroteIt(deps, progress),
     });
     transcript.push(asked);
     for (const r of round.results) {
@@ -611,6 +635,7 @@ export async function* runToolLoop(
         content: r.content,
         toolCallId: r.callId,
         toolName: r.name,
+        ...(deps.traceId ? { traceId: deps.traceId } : {}),
       });
       transcript.push({ role: 'tool', content: r.content, toolCallId: r.callId, toolName: r.name });
     }

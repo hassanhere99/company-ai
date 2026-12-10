@@ -1,7 +1,12 @@
 import { AppError } from '../../core/errors.js';
 import type { Db } from '../../core/db.js';
 import { createConversationsRepo } from './conversations.repo.js';
-import type { Conversation, NewMessage, StoredMessage } from './conversations.types.js';
+import type {
+  Conversation,
+  MessageWithOwner,
+  NewMessage,
+  StoredMessage,
+} from './conversations.types.js';
 
 export interface ConversationsService {
   create(userId: string): Promise<Conversation>;
@@ -9,6 +14,13 @@ export interface ConversationsService {
   append(userId: string, conversationId: string, message: NewMessage): Promise<StoredMessage>;
   /** Messages oldest first. 404 if the conversation is missing or belongs to someone else. */
   loadHistory(userId: string, conversationId: string): Promise<StoredMessage[]>;
+  /**
+   * Any message, whoever owns it, with the owner's id. NOT scoped to a user: only for an administrator's
+   * investigation (`GET /admin/messages/:id/trace`), never for answering a user's own request.
+   */
+  findMessage(messageId: string): Promise<MessageWithOwner | undefined>;
+  /** Everything stored while serving one trace (the turn's user message, tool rounds and answer). */
+  listByTrace(traceId: string): Promise<StoredMessage[]>;
 }
 
 export function createConversationsService({ db }: { db: Db }): ConversationsService {
@@ -35,5 +47,9 @@ export function createConversationsService({ db }: { db: Db }): ConversationsSer
       await requireOwned(userId, conversationId);
       return repo.listMessages(conversationId);
     },
+
+    findMessage: (messageId) => repo.findMessage(messageId),
+
+    listByTrace: (traceId) => repo.listByTrace(traceId),
   };
 }
