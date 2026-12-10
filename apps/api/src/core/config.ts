@@ -175,6 +175,36 @@ const EnvSchema = z
     GUARDRAILS_CLASSIFIER_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
     /** How sure the classifier must say it is before it moves a decision one step. */
     GUARDRAILS_CLASSIFIER_MIN_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.8),
+    /**
+     * Layer 7, the answer cache. Off: every question goes to a model. The exact cache (Redis) is keyed by
+     * who may see the answer plus the normalised question; the semantic cache (pgvector) also answers a
+     * question that MEANS the same, if its embedding is at least CACHE_SEMANTIC_THRESHOLD similar (cosine).
+     */
+    CACHE_ENABLED: z.enum(['on', 'off']).default('on'),
+    /** How long a cached answer lives. Re-ingesting documents invalidates entries sooner (generation). */
+    CACHE_TTL_SECONDS: z.coerce.number().int().min(1).default(3600),
+    CACHE_SEMANTIC: z.enum(['on', 'off']).default('on'),
+    /** Lower = more hits and more wrong ones ("sick leave" vs "casual leave" are close). See docs/LAYER-7.md. */
+    CACHE_SEMANTIC_THRESHOLD: z.coerce.number().min(0.5).max(1).default(0.95),
+    /** How often expired semantic rows are deleted. */
+    CACHE_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).default(300),
+    /**
+     * Layer 7, the router: which model answers. A best chunk at or above ROUTER_STRONG_SCORE is strong
+     * context. Longer messages and conversations, and more than ROUTER_MAX_CHUNKS_FOR_SMALL relevant
+     * chunks, go to MODEL_BIG.
+     */
+    ROUTER_STRONG_SCORE: z.coerce.number().min(0).max(1).default(0.7),
+    ROUTER_LONG_MESSAGE_CHARS: z.coerce.number().int().min(1).default(300),
+    ROUTER_LONG_CONVERSATION_MESSAGES: z.coerce.number().int().min(1).default(8),
+    ROUTER_MAX_CHUNKS_FOR_SMALL: z.coerce.number().int().min(1).default(3),
+    /** Layer 7, limits per user: requests per minute (a token bucket), model tokens per UTC day. */
+    RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(20),
+    RATE_LIMIT_DAILY_TOKENS: z.coerce.number().int().min(1).default(200_000),
+    /**
+     * How long a conversation stays locked without a heartbeat. A turn extends the lock while it runs;
+     * the TTL only matters when the process dies mid-turn.
+     */
+    CONVERSATION_LOCK_TTL_SECONDS: z.coerce.number().int().min(1).default(60),
     /** Which tools each role is shown to the model; validated at startup. Relative to apps/api. */
     RBAC_FILE: z.string().min(1).default('src/modules/auth/rbac.yaml'),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */

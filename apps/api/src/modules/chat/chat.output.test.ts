@@ -10,16 +10,17 @@ import { createRedis } from '../../core/redis.js';
 import { createAuthService } from '../auth/index.js';
 import { createConversationsService } from '../conversations/index.js';
 import { createDevIdentity } from '../identity/index.js';
-import {
-  createFakeProvider,
-  type ChatChunk,
-  type ChatRequest,
-  type FakeRule,
-  type LLMProvider,
-} from '../llm/index.js';
+import { type ChatChunk, type ChatRequest, type LLMProvider } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
 import { createToolsService, type McpConnector } from '../tools/index.js';
-import { answerOf, chatEvents, doneOf, recordingAudit, testGuardrails } from './chat.testkit.js';
+import {
+  answerOf,
+  chatEvents,
+  doneOf,
+  recordingAudit,
+  testGuardrails,
+  testRouterConfig,
+} from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
 /**
@@ -107,8 +108,9 @@ function setup(llm: LLMProvider, options: { tools?: boolean } = {}) {
   const service = createChatService({
     llm,
     conversations,
-    model: 'small',
-    toolModel: 'big',
+    smallModel: 'small',
+    bigModel: 'big',
+    routerConfig: testRouterConfig,
     ...(tools ? { tools } : {}),
     auth,
     audit,
@@ -276,32 +278,5 @@ describe('PII in the model output reaches neither the client nor the database', 
     expect(asked?.content).toBe('Checking for [email redacted]... ');
     const stored = await conversations.loadHistory(user, doneOf(events).conversationId);
     expect(JSON.stringify(stored)).not.toContain('ali.raza@acme.com');
-  });
-});
-
-/**
- * THE PROBLEM THIS LAYER LEAVES (honest test). Every message is guarded and every allowed message is
- * answered by the model, however trivial. 50 people say "hi" and that is 50 model calls, all to the
- * same (biggest) model. Nothing is cached and nothing is routed by difficulty. Layer 7 fixes it.
- */
-describe('problem it leaves: cost. Everything is a model call, always the same model', () => {
-  it('50 users each send "hi": 50 full model calls, all to the same model as a hard question', async () => {
-    const rules: FakeRule[] = [{ when: /./, reply: 'Hello!' }];
-    const fake = createFakeProvider({ rules });
-    const t = setup(fake, { tools: true });
-    await t.start();
-
-    const greetings = await Promise.all(
-      Array.from({ length: 50 }, () => chatEvents(t.appFor(randomUUID()), { message: 'hi' })),
-    );
-    expect(greetings.every((events) => answerOf(events) === 'Hello!')).toBe(true);
-
-    expect(fake.calls).toHaveLength(50); // not one of them was answered without the model
-    const hard = await chatEvents(t.appFor(randomUUID()), {
-      message: 'Explain the full leave policy with every exception, and compare it to last year.',
-    });
-    expect(hard.at(-1)?.event).toBe('done');
-    const models = new Set(fake.calls.map((c) => c.model));
-    expect(models).toEqual(new Set(['big'])); // "hi" and the hard question: the same model
   });
 });

@@ -33,6 +33,7 @@ import {
   recordingAudit,
   testGuardrails,
   withoutMarkers,
+  testRouterConfig,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -144,8 +145,9 @@ function setup(options: SetupOptions = {}) {
         createChatService({
           llm,
           conversations,
-          model: 'small',
-          toolModel: 'big',
+          smallModel: 'small',
+          bigModel: 'big',
+          routerConfig: testRouterConfig,
           tools,
           auth,
           audit,

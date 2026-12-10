@@ -9,6 +9,7 @@ import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
 import { createAuditService } from './modules/audit/index.js';
 import { createAuthService } from './modules/auth/index.js';
+import { createCacheService } from './modules/cache/index.js';
 import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
 import {
@@ -16,6 +17,7 @@ import {
   createLlmClassifier,
   type GuardrailsService,
 } from './modules/guardrails/index.js';
+import { createLimitsService } from './modules/limits/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
 import {
   createDevIdentity,
@@ -195,11 +197,45 @@ export function createApp(
     dir: resolve(config.PROMPTS_DIR),
     version: config.SYSTEM_PROMPT_VERSION,
   });
+  // Answers remembered per scope (roles, knowledge-base generation, prompt, language, model).
+  const cache =
+    config.CACHE_ENABLED === 'on'
+      ? createCacheService({
+          db,
+          redis,
+          embedQuery: (text) => rag.embedQuery(text),
+          config: {
+            ttlSeconds: config.CACHE_TTL_SECONDS,
+            semanticThreshold: config.CACHE_SEMANTIC_THRESHOLD,
+            semanticEnabled: config.CACHE_SEMANTIC === 'on',
+            embeddingIdentity: rag.embeddingIdentity,
+          },
+          logger,
+        })
+      : undefined;
+  const limits = createLimitsService({
+    redis,
+    config: {
+      requestsPerMinute: config.RATE_LIMIT_PER_MINUTE,
+      dailyTokens: config.RATE_LIMIT_DAILY_TOKENS,
+      lockTtlMs: config.CONVERSATION_LOCK_TTL_SECONDS * 1000,
+    },
+    logger,
+  });
   const chat = createChatService({
     llm,
     conversations,
-    model: config.MODEL_SMALL,
-    toolModel: config.MODEL_BIG,
+    smallModel: config.MODEL_SMALL,
+    bigModel: config.MODEL_BIG,
+    routerConfig: {
+      strongScore: config.ROUTER_STRONG_SCORE,
+      longMessageChars: config.ROUTER_LONG_MESSAGE_CHARS,
+      longConversationMessages: config.ROUTER_LONG_CONVERSATION_MESSAGES,
+      maxChunksForSmall: config.ROUTER_MAX_CHUNKS_FOR_SMALL,
+    },
+    ...(cache ? { cache: { service: cache, generation: () => rag.generation() } } : {}),
+    usage,
+    limits,
     tools,
     auth,
     audit,
@@ -210,6 +246,8 @@ export function createApp(
     persona: { company: config.COMPANY_NAME, assistantName: config.ASSISTANT_NAME },
     contextBudgetTokens: config.CONTEXT_BUDGET_TOKENS,
   });
+
+  let sweeper: NodeJS.Timeout | undefined;
 
   const app = createHttpApp(logger);
   app.route('/health', createHealthRoutes(health));
@@ -226,8 +264,19 @@ export function createApp(
     /** Discover the MCP tools. A server that is down is logged and retried; it never fails startup. */
     async start() {
       await tools?.start();
+      // Expired semantic rows are ignored by lookups anyway; this only keeps the table small.
+      if (cache) {
+        sweeper = setInterval(() => {
+          cache.sweep().then(
+            (n) => n > 0 && logger.info({ deleted: n }, 'expired semantic cache rows deleted'),
+            (err: unknown) => logger.warn({ err }, 'semantic cache sweep failed'),
+          );
+        }, config.CACHE_SWEEP_INTERVAL_SECONDS * 1000);
+        sweeper.unref();
+      }
     },
     async close() {
+      if (sweeper) clearInterval(sweeper);
       tools?.stop();
       redis.disconnect();
       await closeDb();

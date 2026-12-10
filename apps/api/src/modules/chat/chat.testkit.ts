@@ -3,6 +3,7 @@ import { expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { AuditEntry } from '../audit/index.js';
 import { createGuardrailsService } from '../guardrails/index.js';
+import type { RouterConfig } from '../router/index.js';
 
 /** The part of a Hono app these helpers need. */
 interface Requestable {
@@ -111,6 +112,17 @@ export function recordingAudit() {
     },
   };
 }
+
+/**
+ * The router's knobs for tests. The fake embedder scores relevant chunks 0.3 to 0.6 (a real model
+ * 0.6 to 0.9), so "strong" is lower than the production default.
+ */
+export const testRouterConfig: RouterConfig = {
+  strongScore: 0.4,
+  longMessageChars: 300,
+  longConversationMessages: 8,
+  maxChunksForSmall: 3,
+};
 
 /** The real heuristics with the production thresholds and no classifier, so tests exercise what runs. */
 export function testGuardrails() {

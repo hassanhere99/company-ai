@@ -4,7 +4,19 @@ import type { Logger } from '../../core/logger.js';
 import type { AuditEntry, AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { ConversationsService } from '../conversations/index.js';
-import type { LLMProvider, Msg, ToolCall } from '../llm/index.js';
+import {
+  LLMAbortedError,
+  type LLMProvider,
+  type Msg,
+  type ToolCall,
+  type ToolDef,
+} from '../llm/index.js';
+import {
+  looksLikeNoAnswer,
+  REFUSAL_OPENING_CHARS,
+  type ModelTier,
+  type RouteDecision,
+} from '../router/index.js';
 import type { Turn, TurnState } from '../guardrails/index.js';
 import type { ToolOutcome, ToolsService } from '../tools/index.js';
 import { recordGuardrail } from './chat.guardrails.js';
@@ -64,10 +76,16 @@ export interface LoopDeps {
   conversations: ConversationsService;
   /** Null when no tool server is up: the loop is then a single plain model call. */
   tools: ToolsService | undefined;
-  /** Used while tools are offered: 1.5B models are poor at tool calling. */
-  toolModel: string;
-  /** Used when no tools are offered. */
-  model: string;
+  /** `MODEL_SMALL`: answers a turn the router sent to the small tier. Never shown tools. */
+  smallModel: string;
+  /** `MODEL_BIG`: answers a turn on the big tier, and is the only one shown tools (1.5B models call them badly). */
+  bigModel: string;
+  /** The router's decision for this turn (or the resumed-tool-turn decision on a confirmation). */
+  route: RouteDecision;
+  /** Retrieval found a strong match, so a small model that says "I don't know" has failed: retry on big. */
+  strongContext: boolean;
+  /** Called once per model call (also a failed or discarded one): the usage log and the token budget. */
+  onModelCall: (call: ModelCallInfo) => Promise<void>;
   maxIterations: number;
   userId: string;
   /** The access token of THIS request, exchanged per MCP server by `tools`. Never stored or logged. */
@@ -123,9 +141,178 @@ export interface LoopStart {
   };
 }
 
-/** The text the model has produced in the current call, so a disconnect can still save it. */
+/** What happened in one model call. Chat turns it into an `llm_calls` row and a token-budget entry. */
+export interface ModelCallInfo {
+  model: string;
+  tier: ModelTier;
+  /** The router's reason, or `escalated_<outcome>` on the retry. */
+  reason: string;
+  usage: Usage;
+  latencyMs: number;
+  /** True on the retry on the big model after the small one failed. */
+  escalated: boolean;
+  outcome: 'ok' | 'refusal' | 'empty' | 'error';
+}
+
+/**
+ * What the turn has done so far. `partialAnswer` is the text of the current call, so a disconnect can
+ * still save it; the rest tells the caller how the turn ended (the cache decides from it).
+ */
 export interface Progress {
   partialAnswer: string;
+  /** Tool calls the model made or proposed in this turn. */
+  toolCalls: number;
+  /** The canary guard cut the answer. */
+  leaked: boolean;
+  /** The model answered and the answer was stored: the loop ended with `done` (a leak refusal is not that). */
+  completed: boolean;
+  /** The model that wrote the final answer. */
+  model?: string;
+}
+
+export function newProgress(): Progress {
+  return { partialAnswer: '', toolCalls: 0, leaked: false, completed: false };
+}
+
+interface ModelAttempt {
+  calls: ToolCall[];
+  usage: Usage;
+  latencyMs: number;
+  /** The canary guard stopped the stream. */
+  leaked: boolean;
+  /** Redacted text not yet sent to the client (only when the start of the answer was held back). */
+  held: string[];
+  /** At least one token has gone to the client: the attempt can no longer be thrown away. */
+  released: boolean;
+  /** The held start of the answer was a refusal, so reading the model was stopped early. */
+  abandoned: boolean;
+  redactions: Record<string, number>;
+  /** The model failed (not: the client left). Thrown by the caller unless it retries. */
+  error?: Error;
+}
+
+function outcomeOf(
+  attempt: ModelAttempt,
+  strongContext: boolean,
+  answer: string,
+): ModelCallInfo['outcome'] {
+  if (attempt.error) return 'error';
+  if (attempt.leaked) return 'ok'; // a security event, not a quality failure: never retried
+  if (attempt.calls.length > 0) return 'ok';
+  if (attempt.abandoned) return 'refusal';
+  if (answer.trim() === '') return 'empty';
+  return strongContext && looksLikeNoAnswer(answer) ? 'refusal' : 'ok';
+}
+
+/**
+ * One model call, streamed through the output guard (canary check, then PII redaction). A model
+ * failure is returned, not thrown, so the caller can retry on another model if no token has been sent
+ * yet; a client that left always throws.
+ *
+ * With `hold` the first `hold.chars` characters of the answer are kept back, because the start of an
+ * answer is where a refusal is: if `hold.isRefusal` says the start is one, reading stops (`abandoned`)
+ * and nothing was sent; otherwise the held text is sent and the rest streams live.
+ */
+async function* callModel(
+  deps: LoopDeps,
+  transcript: Msg[],
+  call: {
+    model: string;
+    offered: ToolDef[];
+    hold?: { chars: number; isRefusal: (start: string) => boolean };
+  },
+  progress: Progress,
+): AsyncGenerator<SseEvent, ModelAttempt> {
+  const started = performance.now();
+  const calls: ToolCall[] = [];
+  const held: string[] = [];
+  const usage: Usage = { promptTokens: 0, completionTokens: 0 };
+  // Everything the model says passes through this: the canary check, then PII redaction. What the
+  // client sees, what is stored and what goes back to the model next round is the redacted text.
+  const out = deps.turn.outputGuard();
+  let leaked = false;
+  let released = false;
+  let abandoned = false;
+  let heldChars = 0;
+  const result = (error?: Error): ModelAttempt => ({
+    calls,
+    usage,
+    latencyMs: Math.round(performance.now() - started),
+    leaked,
+    held,
+    released,
+    abandoned,
+    redactions: out.counts,
+    ...(error ? { error } : {}),
+  });
+
+  try {
+    for await (const chunk of deps.llm.chat({
+      model: call.model,
+      // A copy: the provider (and test fakes) may keep the array it was given.
+      messages: [...transcript],
+      ...(call.offered.length > 0 ? { tools: call.offered } : {}),
+      signal: deps.signal,
+    })) {
+      if (chunk.type === 'text') {
+        const piece = out.push(chunk.delta);
+        if (piece.text) {
+          progress.partialAnswer += piece.text;
+          if (call.hold && !released) {
+            held.push(piece.text);
+            heldChars += piece.text.length;
+            if (heldChars >= call.hold.chars) {
+              if (call.hold.isRefusal(progress.partialAnswer)) {
+                abandoned = true;
+                break; // the model gave up: nothing has been sent, so the caller can try another
+              }
+              for (const text of held.splice(0)) yield { event: 'token', data: { text } };
+              released = true;
+            }
+          } else {
+            released = true;
+            yield { event: 'token', data: { text: piece.text } };
+          }
+        }
+        if (piece.leaked) {
+          leaked = true;
+          break; // stop reading the model: the rest of its answer is never released
+        }
+      } else if (chunk.type === 'tool_call') {
+        calls.push(chunk.call);
+      } else {
+        usage.promptTokens += chunk.usage.promptTokens;
+        usage.completionTokens += chunk.usage.completionTokens;
+      }
+    }
+  } catch (err) {
+    // The model failed or the client left: what was held back is released (redacted), so the
+    // partial answer that gets stored is complete up to the failure.
+    const tail = out.flush();
+    if (tail) {
+      progress.partialAnswer += tail;
+      if ((released || !call.hold) && !deps.signal.aborted) {
+        released = true;
+        yield { event: 'token', data: { text: tail } };
+      }
+    }
+    if (deps.signal.aborted || err instanceof LLMAbortedError) throw err;
+    return result(err instanceof Error ? err : new Error(String(err)));
+  }
+
+  if (!leaked && !abandoned) {
+    const tail = out.flush();
+    if (tail) {
+      progress.partialAnswer += tail;
+      if (call.hold && !released) {
+        held.push(tail);
+      } else {
+        released = true;
+        yield { event: 'token', data: { text: tail } };
+      }
+    }
+  }
+  return result();
 }
 
 const DECLINED =
@@ -146,7 +333,7 @@ export async function* runToolLoop(
   start: LoopStart,
   progress: Progress,
 ): AsyncGenerator<SseEvent> {
-  const { llm, conversations, tools, userId, conversationId, signal, logger } = deps;
+  const { conversations, tools, userId, conversationId, signal, logger } = deps;
   const transcript = [...start.transcript];
   let iteration = start.iteration;
   const usage: Usage = { ...start.usage };
@@ -174,52 +361,75 @@ export async function* runToolLoop(
 
       // The model is shown only what the user's roles allow: least privilege, not the security
       // boundary (each MCP server decides again from the caller's own token).
-      const offered = (tools?.definitions() ?? []).filter((d) =>
+      const allowed = (tools?.definitions() ?? []).filter((d) =>
         deps.auth.canUse(deps.roles, d.name),
       );
-      progress.partialAnswer = '';
-      const calls: ToolCall[] = [];
-      // Everything the model says passes through this: the canary check, then PII redaction. What the
-      // client sees, what is stored and what goes back to the model next round is the redacted text.
-      const out = deps.turn.outputGuard();
-      let leaked = false;
-      try {
-        for await (const chunk of llm.chat({
-          model: offered.length > 0 ? deps.toolModel : deps.model,
-          // A copy: the provider (and test fakes) may keep the array it was given.
-          messages: [...transcript],
-          ...(offered.length > 0 ? { tools: offered } : {}),
-          signal,
-        })) {
-          if (chunk.type === 'text') {
-            const piece = out.push(chunk.delta);
-            if (piece.text) {
-              progress.partialAnswer += piece.text;
-              yield { event: 'token', data: { text: piece.text } };
-            }
-            if (piece.leaked) {
-              leaked = true;
-              break; // stop reading the model: the rest of its answer is never released
-            }
-          } else if (chunk.type === 'tool_call') {
-            calls.push(chunk.call);
-          } else {
-            usage.promptTokens += chunk.usage.promptTokens;
-            usage.completionTokens += chunk.usage.completionTokens;
-          }
+      let tier: ModelTier = deps.route.model;
+      let reason: string = deps.route.reason;
+      let escalated = false;
+      let attempt: ModelAttempt;
+      for (;;) {
+        // The router's rule: whenever tools are shown the model is the big one, so a small turn is
+        // shown none.
+        const offered = tier === 'big' ? allowed : [];
+        const model = tier === 'big' ? deps.bigModel : deps.smallModel;
+        const mayEscalate = tier === 'small' && !escalated;
+        progress.partialAnswer = '';
+        attempt = yield* callModel(
+          deps,
+          transcript,
+          {
+            model,
+            offered,
+            // Where retrieval found strong context, "I don't know" from the small model is a failure.
+            // Tokens cannot be taken back once sent, so the start of such an answer is held until it
+            // is clear it is not a refusal.
+            ...(mayEscalate && deps.strongContext
+              ? { hold: { chars: REFUSAL_OPENING_CHARS, isRefusal: looksLikeNoAnswer } }
+              : {}),
+          },
+          progress,
+        );
+        const outcome = outcomeOf(attempt, deps.strongContext, progress.partialAnswer);
+        await deps.onModelCall({
+          model,
+          tier,
+          reason,
+          usage: attempt.usage,
+          latencyMs: attempt.latencyMs,
+          escalated,
+          outcome,
+        });
+        usage.promptTokens += attempt.usage.promptTokens;
+        usage.completionTokens += attempt.usage.completionTokens;
+        if (mayEscalate && outcome !== 'ok' && !attempt.leaked && !attempt.released) {
+          logger.info(
+            { conversationId, outcome },
+            'small model failed: retrying once on the big model',
+          );
+          tier = 'big';
+          reason = `escalated_${outcome}`;
+          escalated = true;
+          continue;
         }
-      } catch (err) {
-        // The model failed or the client left: what was held back is released (redacted), so the
-        // partial answer that gets stored is complete up to the failure.
-        const tail = out.flush();
-        if (tail) {
-          progress.partialAnswer += tail;
-          if (!signal.aborted) yield { event: 'token', data: { text: tail } };
-        }
-        throw err;
+        if (attempt.error) throw attempt.error;
+        progress.model = model;
+        break;
+      }
+      const { calls } = attempt;
+
+      // What the small model wrote was held: release it now (the same pieces, in the same order).
+      for (const piece of attempt.held) yield { event: 'token', data: { text: piece } };
+      const redacted = Object.entries(attempt.redactions).filter(([, n]) => n > 0);
+      if (redacted.length > 0) {
+        await recordGuardrail(deps.audit, deps, 'output', {
+          decision: 'allowed',
+          reason: 'pii_redacted',
+          args: Object.fromEntries(redacted),
+        });
       }
 
-      if (leaked) {
+      if (attempt.leaked) {
         // The model started to recite the system prompt (the canary is in it). Replace the rest.
         const refusal = deps.turn.leakRefusal();
         logger.warn({ conversationId }, 'system prompt leak stopped mid-stream (canary seen)');
@@ -229,6 +439,7 @@ export async function* runToolLoop(
           args: { stage: 'stream' },
         });
         progress.partialAnswer += refusal;
+        progress.leaked = true;
         yield { event: 'token', data: { text: refusal } };
         const saved = await conversations.append(userId, conversationId, {
           role: 'assistant',
@@ -242,19 +453,6 @@ export async function* runToolLoop(
         };
         return;
       }
-      const tail = out.flush();
-      if (tail) {
-        progress.partialAnswer += tail;
-        yield { event: 'token', data: { text: tail } };
-      }
-      const redacted = Object.entries(out.counts).filter(([, n]) => n > 0);
-      if (redacted.length > 0) {
-        await recordGuardrail(deps.audit, deps, 'output', {
-          decision: 'allowed',
-          reason: 'pii_redacted',
-          args: Object.fromEntries(redacted),
-        });
-      }
 
       if (calls.length === 0 || !tools) {
         if (calls.length > 0)
@@ -265,12 +463,14 @@ export async function* runToolLoop(
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
         });
+        progress.completed = true;
         yield {
           event: 'done',
           data: { conversationId, messageId: saved.id, usage, cached: false },
         };
         return;
       }
+      progress.toolCalls += calls.length;
       round = { assistantText: progress.partialAnswer, calls, results: [], index: 0 };
     }
 

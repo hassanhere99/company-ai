@@ -33,6 +33,7 @@ import {
   recordingAudit,
   testGuardrails,
   withoutMarkers,
+  testRouterConfig,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 import { fileURLToPath } from 'node:url';
@@ -133,8 +134,9 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
         createChatService({
           llm: fake,
           conversations,
-          model: 'small-model',
-          toolModel: 'big-model',
+          smallModel: 'small-model',
+          bigModel: 'big-model',
+          routerConfig: testRouterConfig,
           tools,
           auth: permissiveAuth,
           audit: recordingAudit(),

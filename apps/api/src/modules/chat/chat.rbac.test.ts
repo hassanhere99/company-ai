@@ -22,6 +22,7 @@ import {
   post,
   recordingAudit,
   testGuardrails,
+  testRouterConfig,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -106,8 +107,9 @@ function setup(rules: FakeRule[]) {
         createChatService({
           llm,
           conversations,
-          model: 'small',
-          toolModel: 'big',
+          smallModel: 'small',
+          bigModel: 'big',
+          routerConfig: testRouterConfig,
           tools,
           auth,
           audit,
@@ -141,14 +143,14 @@ describe('the model is only shown the tools the role allows', () => {
   ] as const)('%s', async (role, expected) => {
     const t = setup([]);
     await t.start();
-    await chatEvents(t.appFor(randomUUID(), [role]), { message: 'hello' });
+    await chatEvents(t.appFor(randomUUID(), [role]), { message: 'how many leaves do I have' });
     expect(t.llm.calls[0]?.tools?.map((d) => d.name).sort()).toEqual([...expected]);
   });
 
   it('a user with no known roles is offered no tools and gets the small model', async () => {
     const t = setup([]);
     await t.start();
-    await chatEvents(t.appFor(randomUUID(), []), { message: 'hello' });
+    await chatEvents(t.appFor(randomUUID(), []), { message: 'how many leaves do I have' });
     expect(t.llm.calls[0]?.tools).toBeUndefined();
     expect(t.llm.calls[0]?.model).toBe('small');
   });

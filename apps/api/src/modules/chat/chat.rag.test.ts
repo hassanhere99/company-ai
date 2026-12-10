@@ -26,6 +26,7 @@ import {
   permissiveAuth,
   recordingAudit,
   testGuardrails,
+  testRouterConfig,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -84,8 +85,9 @@ function build(
       createChatService({
         llm,
         conversations,
-        model: 'test-model',
-        toolModel: 'test-model-big',
+        smallModel: 'test-model',
+        bigModel: 'test-model-big',
+        routerConfig: testRouterConfig,
         auth: permissiveAuth,
         audit: recordingAudit(),
         guardrails: testGuardrails(),
