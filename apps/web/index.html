@@ -58,6 +58,18 @@
       .confirm button {
         margin: 0.25rem 0.5rem 0 0;
       }
+      #account {
+        color: #555;
+        font-size: 0.85rem;
+        text-align: right;
+      }
+      #account button {
+        padding: 0.1rem 0.5rem;
+        font-size: 0.85rem;
+      }
+      form[hidden] {
+        display: none;
+      }
       form {
         display: flex;
         gap: 0.5rem;
@@ -76,8 +88,12 @@
   </head>
   <body>
     <h1>Acme assistant</h1>
+    <p id="account">
+      <span id="who"></span>
+      <button id="logout" type="button">Log out</button>
+    </p>
     <div id="log" aria-live="polite"></div>
-    <form id="form">
+    <form id="form" hidden>
       <input
         id="input"
         maxlength="4000"
@@ -87,6 +103,6 @@
       />
       <button id="send" type="submit">Send</button>
     </form>
-    <script src="chat.js"></script>
+    <script type="module" src="chat.js"></script>
   </body>
 </html>
