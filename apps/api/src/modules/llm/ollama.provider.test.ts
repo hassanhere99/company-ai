@@ -288,3 +288,30 @@ describe('OllamaProvider.embed', () => {
     );
   });
 });
+
+describe('OllamaProvider.chat structured output', () => {
+  it('sends format, temperature and a lower output cap in the request, and nothing extra otherwise', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      Promise.resolve(streamResponse([text('{"ok":true}'), doneLine])),
+    );
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] };
+    await collect(
+      provider(fetchMock).chat({ ...req, format: schema, temperature: 0, maxOutputTokens: 100 }),
+    );
+    expect(sentBody(fetchMock.mock.calls[0]?.[1])).toEqual({
+      model: 'qwen2.5:1.5b',
+      stream: true,
+      options: { num_ctx: 8192, num_predict: 100, temperature: 0 },
+      format: schema,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+  });
+
+  it('never lets a request raise the configured output cap', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(streamResponse([doneLine])));
+    await collect(provider(fetchMock).chat({ ...req, maxOutputTokens: 999_999 }));
+    expect(sentBody(fetchMock.mock.calls[0]?.[1])).toMatchObject({
+      options: { num_ctx: 8192, num_predict: 1024 },
+    });
+  });
+});

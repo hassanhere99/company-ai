@@ -4,7 +4,13 @@ import { createEmbedder, type EmbedderConfig } from './rag.embedder.js';
 import { EmbeddingModelMismatchError } from './rag.errors.js';
 import { createIngestor } from './rag.ingest.js';
 import { createRagRepo } from './rag.repo.js';
-import type { IngestOptions, IngestSummary, RetrieveOptions, RetrievedChunk } from './rag.types.js';
+import type {
+  ChunkScanner,
+  IngestOptions,
+  IngestSummary,
+  RetrieveOptions,
+  RetrievedChunk,
+} from './rag.types.js';
 
 export interface RagConfig extends EmbedderConfig {
   topK: number;
@@ -17,8 +23,8 @@ export interface RagService {
   /** Read every `.md` file in `dir` and bring the database in line with it. */
   ingest(dir: string, options?: IngestOptions): Promise<IngestSummary>;
   /**
-   * Chunks relevant to `query`, best first, limited to documents `roles` may read and to scores of
-   * at least `minScore`. Empty when nothing is close enough. Throws `EmbeddingModelMismatchError`
+   * Chunks relevant to `query`, best first, limited to documents `roles` may read, never quarantined
+   * ones, and to scores of at least `minScore`. Empty when nothing is close enough. Throws `EmbeddingModelMismatchError`
    * when the stored vectors came from another model than the configured one.
    */
   retrieve(query: string, options: RetrieveOptions): Promise<RetrievedChunk[]>;
@@ -28,10 +34,13 @@ export function createRagService({
   db,
   llm,
   config,
+  scanChunk,
 }: {
   db: Db;
   llm: Pick<LLMProvider, 'embed'>;
   config: RagConfig;
+  /** Marks chunks that look like injection attempts as quarantined at ingest. Optional. */
+  scanChunk?: ChunkScanner;
 }): RagService {
   const repo = createRagRepo(db);
   const embedder = createEmbedder(llm, config);
@@ -39,6 +48,7 @@ export function createRagService({
     repo,
     embedder,
     chunking: { maxTokens: config.chunkTokens, overlap: config.chunkOverlap },
+    ...(scanChunk ? { scanChunk } : {}),
   });
 
   return {

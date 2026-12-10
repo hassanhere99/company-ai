@@ -1,6 +1,6 @@
 import { estimateTokens } from '../../core/tokens.js';
 import type { Msg } from '../llm/index.js';
-import { formatContextBlock, type RetrievedChunk } from '../rag/index.js';
+import { formatContextBlock, type MarkChunk, type RetrievedChunk } from '../rag/index.js';
 
 export interface FitInput {
   /** Always sent. */
@@ -65,6 +65,8 @@ export interface PromptInput {
   /** Retrieved chunks. Order does not matter; the best scoring are kept. */
   chunks: RetrievedChunk[];
   budgetTokens: number;
+  /** Wraps each chunk's text, e.g. in per-request data markers (layer 6). */
+  markChunk?: MarkChunk;
 }
 
 export interface PromptResult extends FitResult {
@@ -85,10 +87,11 @@ export function buildPrompt({
   question,
   chunks,
   budgetTokens,
+  markChunk,
 }: PromptInput): PromptResult {
   const ranked = [...chunks].sort((a, b) => b.score - a.score);
   const kept = [...ranked];
-  const current = () => `${formatContextBlock(kept)}\n\nQuestion: ${question}`;
+  const current = () => `${formatContextBlock(kept, markChunk)}\n\nQuestion: ${question}`;
   const historyTokens = history.reduce((sum, m) => sum + estimateTokens(m.content), 0);
 
   while (

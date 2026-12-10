@@ -23,7 +23,7 @@ Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamab
 | `pnpm depcheck`                                    | dependency-cruiser architecture rules                                     |
 | `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                             |
 | `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                        |
-| `pnpm rag:ingest <dir> [--prune]`                  | embed the markdown policy docs (try `infra/docs`) into the knowledge base |
+| `pnpm rag:ingest <dir> [--prune] [--force]`        | embed the markdown policy docs (try `infra/docs`) into the knowledge base |
 | `docker compose -f infra/docker-compose.yml up -d` | Postgres, Redis, Ollama, Jaeger                                           |
 | `scripts/pull-models.sh`                           | pull the Ollama models                                                    |
 
@@ -56,18 +56,19 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 
 ## Module map
 
-| Module          | Purpose                                                                                                                            | Tables                      |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB, Redis, MCP servers as optional/degraded). Module shape example.            | none                        |
-| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                        | none                        |
-| `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.             | `conversations`, `messages` |
-| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                  | none                        |
-| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.           | none                        |
-| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.              | none                        |
-| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
-| `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
-| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).   | `audit_log`                 |
-| `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                     | none                        |
+| Module          | Purpose                                                                                                                                                                 | Tables                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB, Redis, MCP servers as optional/degraded). Module shape example.                                                 | none                        |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                                                             | none                        |
+| `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.                                                  | `conversations`, `messages` |
+| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                                                       | none                        |
+| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.                                                | none                        |
+| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.                                                   | none                        |
+| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip, quarantine of injected chunks), retrieve by cosine + role filter + min score.                      | `documents`, `chunks`       |
+| `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis.                                      | none (Redis)                |
+| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).                                        | `audit_log`                 |
+| `guardrails`    | Injection scoring (normalise + weighted rules, EN/Roman Urdu/Hindi/Urdu), spotlight markers, canary, streaming PII redaction, optional LLM classifier. Pure, no tables. | none                        |
+| `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                                                          | none                        |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
 
@@ -122,6 +123,10 @@ Files appear only when needed. Look at `modules/health` for a working example.
   Retrieved text is data, never instructions: it goes in the fenced `<context>` block only.
 - Embedding models need their own task prefixes and are not interchangeable: keep them in config
   next to the model name, and re-ingest after changing the model (retrieval refuses until you do).
+- Guardrails: text from outside (chunks, tool outputs) is untrusted: scanned, wrapped in per-request markers,
+  never obeyed. Guardrails are probabilistic; authorization is the wall. Audit entries hold rule ids and
+  scores, never the text. Rules and test cases are data (`guardrails.rules.ts`, `redteam.cases.ts`,
+  `benign.cases.ts`): add a case with every new rule.
 - Never send raw error text to a client. Map it to a fixed message; log the real one.
 - Tools: a tool is `read` only if its server says `readOnlyHint: true`; everything else is `write` and
   needs a human's approval (`POST /chat/confirm`). Write tools take an `idempotencyKey` and have a

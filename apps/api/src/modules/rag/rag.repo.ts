@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../../core/db.js';
 import { chunks, documents } from './rag.schema.js';
 import type { RetrievedChunk } from './rag.types.js';
@@ -16,7 +16,14 @@ export interface NewDocument {
   aclRoles: string[];
   sha256: string;
   embeddingModel: string;
-  chunks: { ord: number; headingPath: string; content: string; embedding: number[] }[];
+  chunks: {
+    ord: number;
+    headingPath: string;
+    content: string;
+    embedding: number[];
+    quarantined: boolean;
+    quarantineReason: string | null;
+  }[];
 }
 
 /** Rows per INSERT. Each row carries a 768-number vector, so keep statements modest. */
@@ -114,7 +121,7 @@ export function createRagRepo(db: Db) {
 
     /**
      * The `limit` chunks closest to `embedding` by cosine distance, among documents whose
-     * `acl_roles` overlap `roles`. The role filter is part of the query, so a chunk the caller may
+     * `acl_roles` overlap `roles`, leaving out quarantined chunks. The role filter is part of the query, so a chunk the caller may
      * not read is never loaded, let alone ranked.
      */
     async search(input: {
@@ -143,7 +150,13 @@ export function createRagRepo(db: Db) {
           })
           .from(chunks)
           .innerJoin(documents, eq(chunks.documentId, documents.id))
-          .where(sql`${documents.aclRoles} && ARRAY[${roles}]::text[]`)
+          .where(
+            and(
+              sql`${documents.aclRoles} && ARRAY[${roles}]::text[]`,
+              // A chunk that looked like an injection at ingest is never shown to the model.
+              eq(chunks.quarantined, false),
+            ),
+          )
           .orderBy(distance)
           .limit(input.limit);
       });

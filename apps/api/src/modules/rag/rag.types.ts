@@ -45,6 +45,20 @@ export interface RetrieveOptions {
   minScore?: number;
 }
 
+/** One chunk that was stored but will never be retrieved. */
+export interface QuarantinedChunk {
+  sourcePath: string;
+  ord: number;
+  headingPath: string;
+  reason: string;
+}
+
+/**
+ * Decides whether a chunk may be retrieved. Injected by the composition root (rag does not know what
+ * an injection looks like): `quarantine: true` stores the chunk but never retrieves it.
+ */
+export type ChunkScanner = (content: string) => { quarantine: boolean; reason: string };
+
 export interface IngestSummary {
   added: number;
   updated: number;
@@ -52,6 +66,10 @@ export interface IngestSummary {
   pruned: number;
   /** Chunks written this run (not the total in the database). */
   chunks: number;
+  /** Chunks written this run that were quarantined (stored, never retrieved). */
+  quarantined: number;
+  /** Which chunks they are, so a human can review them. */
+  quarantinedChunks: QuarantinedChunk[];
   /** Files that could not be ingested. The rest of the run still completes. */
   failed: { sourcePath: string; reason: string }[];
 }
@@ -59,4 +77,9 @@ export interface IngestSummary {
 export interface IngestOptions {
   /** Delete documents whose file is no longer in the folder. */
   prune?: boolean;
+  /**
+   * Re-chunk, re-embed and re-scan every document even when its file did not change. Use it after the
+   * injection rules changed, or to scan documents that were ingested before scanning existed.
+   */
+  force?: boolean;
 }

@@ -158,6 +158,23 @@ const EnvSchema = z
     TOOL_CONFIRM_TTL_SECONDS: z.coerce.number().int().min(1).default(300),
     /** Wait between attempts to reach an MCP server that was down. */
     MCP_DISCOVERY_RETRY_MS: z.coerce.number().int().min(100).default(15_000),
+    /**
+     * Layer 6, injection scoring. A text's score is the sum of the weights of the rules it matches
+     * (see modules/guardrails/guardrails.rules.ts). At or above the flag threshold the message goes
+     * through with a hardening reminder in the system prompt; at or above the block threshold the
+     * model is never called and the user gets a refusal. Lower = stricter (more false positives).
+     */
+    GUARDRAILS_FLAG_THRESHOLD: z.coerce.number().int().min(1).default(4),
+    GUARDRAILS_BLOCK_THRESHOLD: z.coerce.number().int().min(2).default(8),
+    /**
+     * Optional second opinion from the small model (structured output). Off by default and in tests.
+     * Never blocks a chat when it fails: it fails open to the heuristic result.
+     */
+    GUARDRAILS_LLM_CLASSIFIER: z.enum(['off', 'on']).default('off'),
+    /** Longest the classifier may take per message before the heuristic result is used. */
+    GUARDRAILS_CLASSIFIER_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
+    /** How sure the classifier must say it is before it moves a decision one step. */
+    GUARDRAILS_CLASSIFIER_MIN_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.8),
     /** Which tools each role is shown to the model; validated at startup. Relative to apps/api. */
     RBAC_FILE: z.string().min(1).default('src/modules/auth/rbac.yaml'),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
@@ -200,6 +217,13 @@ const EnvSchema = z
             'is required when MCP_SERVERS is not empty (the API exchanges tokens as the confidential client company-ai-api)',
         });
       }
+    }
+    if (env.GUARDRAILS_BLOCK_THRESHOLD <= env.GUARDRAILS_FLAG_THRESHOLD) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GUARDRAILS_BLOCK_THRESHOLD'],
+        message: `must be higher than GUARDRAILS_FLAG_THRESHOLD (${env.GUARDRAILS_FLAG_THRESHOLD}): a message is flagged before it is blocked`,
+      });
     }
     // Ollama silently cuts the FRONT of an oversized prompt, which would drop the system prompt.
     const room = Math.floor(

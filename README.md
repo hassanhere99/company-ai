@@ -12,7 +12,8 @@ CI needs no API key and no GPU.
 - Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation), [docs/LAYER-1.md](docs/LAYER-1.md)
   (the API call), [docs/LAYER-2.md](docs/LAYER-2.md) (system prompt),
   [docs/LAYER-3.md](docs/LAYER-3.md) (RAG), [docs/LAYER-4.md](docs/LAYER-4.md) (MCP tools),
-  [docs/LAYER-5.md](docs/LAYER-5.md) (login, roles, token exchange); more land with each PR
+  [docs/LAYER-5.md](docs/LAYER-5.md) (login, roles, token exchange),
+  [docs/LAYER-6.md](docs/LAYER-6.md) (guardrails); more land with each PR
 
 ## Quickstart (laptop, no GPU)
 

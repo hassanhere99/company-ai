@@ -8,6 +8,9 @@ One interface for "something that answers", with a real and a fake implementatio
 - **OllamaProvider**: streams `/api/chat` NDJSON (lines can be split across network chunks),
   maps `prompt_eval_count` / `eval_count` to usage, one timeout (`LLM_TIMEOUT_MS`) per request,
   `AbortSignal` support.
+- **Structured output**: `ChatRequest.format` (a JSON Schema) is sent as Ollama's `format`, so a
+  classifier gets parseable JSON; `temperature` and `maxOutputTokens` (never above the configured cap)
+  are sent in `options` too. All three are optional; unset, nothing changes.
 - **Embeddings**: `embed(texts, model)`. Ollama gets `POST /api/embed` with explicit
   `options.num_ctx` (`OLLAMA_EMBED_NUM_CTX`) and `truncate: false`: never Ollama's defaults. The fake
   returns a deterministic hashed bag-of-words vector (768 dims, unit length; lower-cased, plural "s"

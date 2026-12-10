@@ -5,12 +5,14 @@ import type { Embedder } from './rag.embedder.js';
 import { chunkMarkdown } from './rag.chunker.js';
 import { parseDocument } from './rag.frontmatter.js';
 import type { RagRepo } from './rag.repo.js';
-import type { IngestOptions, IngestSummary } from './rag.types.js';
+import type { ChunkScanner, IngestOptions, IngestSummary } from './rag.types.js';
 
 export interface IngestDeps {
   repo: RagRepo;
   embedder: Embedder;
   chunking: { maxTokens: number; overlap: number };
+  /** Without one, nothing is quarantined. */
+  scanChunk?: ChunkScanner;
 }
 
 /** Every `.md` file under `dir`, as paths relative to it with `/` separators. Sorted. */
@@ -22,7 +24,7 @@ async function listMarkdown(dir: string): Promise<string[]> {
     .sort();
 }
 
-export function createIngestor({ repo, embedder, chunking }: IngestDeps) {
+export function createIngestor({ repo, embedder, chunking, scanChunk }: IngestDeps) {
   return async function ingest(dir: string, options: IngestOptions = {}): Promise<IngestSummary> {
     const paths = await listMarkdown(dir);
     // Pruning against an empty folder would wipe the whole knowledge base after a typo in the path.
@@ -35,6 +37,8 @@ export function createIngestor({ repo, embedder, chunking }: IngestDeps) {
       unchanged: 0,
       pruned: 0,
       chunks: 0,
+      quarantined: 0,
+      quarantinedChunks: [],
       failed: [],
     };
 
@@ -45,7 +49,11 @@ export function createIngestor({ repo, embedder, chunking }: IngestDeps) {
         const existing = stored.get(sourcePath);
         // Same file embedded with the same model: nothing to do. A different model means the old
         // vectors are unusable, so the document is redone even though the file did not change.
-        if (existing?.sha256 === sha256 && existing.embeddingModel === embedder.identity) {
+        if (
+          !options.force &&
+          existing?.sha256 === sha256 &&
+          existing.embeddingModel === embedder.identity
+        ) {
           summary.unchanged++;
           continue;
         }
@@ -54,6 +62,8 @@ export function createIngestor({ repo, embedder, chunking }: IngestDeps) {
         const pieces = chunkMarkdown(doc.body, { title: doc.title, ...chunking });
         // Embedding happens before the transaction: if it fails, the old chunks stay as they were.
         const vectors = await embedder.embedDocuments(pieces.map((p) => p.content));
+        // Scan before storing: a poisoned chunk is kept for review but marked, never retrieved.
+        const verdicts = pieces.map((p) => scanChunk?.(p.content));
         await repo.replaceDocument({
           sourcePath,
           title: doc.title,
@@ -65,9 +75,22 @@ export function createIngestor({ repo, embedder, chunking }: IngestDeps) {
             headingPath: p.headingPath,
             content: p.content,
             embedding: vectors[i] ?? [],
+            quarantined: verdicts[i]?.quarantine ?? false,
+            quarantineReason: verdicts[i]?.quarantine ? verdicts[i].reason : null,
           })),
         });
         summary.chunks += pieces.length;
+        for (const [i, piece] of pieces.entries()) {
+          const verdict = verdicts[i];
+          if (!verdict?.quarantine) continue;
+          summary.quarantined++;
+          summary.quarantinedChunks.push({
+            sourcePath,
+            ord: piece.ord,
+            headingPath: piece.headingPath,
+            reason: verdict.reason,
+          });
+        }
         if (existing) summary.updated++;
         else summary.added++;
       } catch (err) {
