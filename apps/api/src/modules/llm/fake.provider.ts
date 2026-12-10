@@ -9,6 +9,11 @@ export type FakeToolCall = Omit<ToolCall, 'id'>;
 export interface FakeRule {
   /** String: case-insensitive substring of the last user message. RegExp: tested against it. */
   when: string | RegExp;
+  /**
+   * Only answer for this model id (`req.model`). Lets a test script two models that answer differently,
+   * e.g. a small one that refuses and a big one that knows. Unset: any model.
+   */
+  model?: string;
   /** Text, or a function of the request: lets a test script a model that reads its system prompt. */
   reply: string | ((req: ChatRequest) => string);
   /** Pause before each token. Lets tests hold a stream open (disconnects, timeouts). */
@@ -130,7 +135,9 @@ export function createFakeProvider(options: FakeProviderOptions = {}): FakeProvi
   async function* chat(req: ChatRequest): AsyncGenerator<ChatChunk> {
     calls.push(req);
     const last = [...req.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
-    const rule = rules.find((r) => matches(r, last));
+    const rule = rules.find(
+      (r) => matches(r, last) && (r.model === undefined || r.model === req.model),
+    );
 
     const toolCalls = rule ? scriptedToolCalls(rule, req) : [];
     if (toolCalls.length > 0) {

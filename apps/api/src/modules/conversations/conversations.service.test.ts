@@ -63,6 +63,15 @@ describe('conversations service (real Postgres)', () => {
     expect((await service.loadHistory(user, conv.id))[0]?.interrupted).toBe(true);
   });
 
+  it('flags an answer that was replayed from the cache, and defaults to false', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    await service.append(user, conv.id, { role: 'assistant', content: 'generated' });
+    await service.append(user, conv.id, { role: 'assistant', content: 'replayed', cached: true });
+    const history = await service.loadHistory(user, conv.id);
+    expect(history.map((m) => m.cached)).toEqual([false, true]);
+  });
+
   it('stores the prompt version and hash on an assistant message and returns them', async () => {
     const user = newUser();
     const conv = await service.create(user);

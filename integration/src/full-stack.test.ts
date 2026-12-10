@@ -105,7 +105,7 @@ describe('discovery and health', () => {
   it('discovers seven tools from three servers, offers an intern six of them, and reports each server', async () => {
     const { app, llm } = await stack([]);
 
-    await chatEvents(app, { message: 'hello' });
+    await chatEvents(app, { message: 'how many leaves do I have' });
     const offered = llm.calls[0]?.tools?.map((t) => t.name).sort();
     expect(offered).toEqual([
       'hr__apply_leave',
@@ -146,7 +146,7 @@ describe('discovery and health', () => {
         { name: 'jira', url: jira.url },
       ],
     });
-    await chatEvents(app, { message: 'hello' });
+    await chatEvents(app, { message: 'create a ticket for me' });
     expect(llm.calls[0]?.tools?.map((t) => t.name).sort()).toEqual([
       'jira__create_ticket',
       'jira__list_my_tickets',

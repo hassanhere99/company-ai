@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../../core/db.js';
-import { chunks, documents } from './rag.schema.js';
+import { chunks, documents, kbState } from './rag.schema.js';
 import type { RetrievedChunk } from './rag.types.js';
 
 export interface StoredDocument {
@@ -36,9 +36,26 @@ const INSERT_BATCH = 50;
  */
 const HNSW_EF_SEARCH = 100;
 
-/** The only file that queries `documents` and `chunks`. */
+/** Add one to the generation (creating the row the first time). Always inside the changing transaction. */
+async function bumpGeneration(tx: Pick<Db, 'insert'>): Promise<void> {
+  await tx
+    .insert(kbState)
+    .values({ id: 1, generation: 1 })
+    .onConflictDoUpdate({
+      target: kbState.id,
+      set: { generation: sql`${kbState.generation} + 1` },
+    });
+}
+
+/** The only file that queries `documents`, `chunks` and `kb_state`. */
 export function createRagRepo(db: Db) {
   return {
+    /** The knowledge base's generation: 0 before anything was ingested, then up by one per change. */
+    async generation(): Promise<number> {
+      const [row] = await db.select({ generation: kbState.generation }).from(kbState);
+      return row?.generation ?? 0;
+    },
+
     async listDocuments(): Promise<StoredDocument[]> {
       return db
         .select({
@@ -87,6 +104,8 @@ export function createRagRepo(db: Db) {
               doc.chunks.slice(i, i + INSERT_BATCH).map((c) => ({ documentId: row.id, ...c })),
             );
         }
+        // Same transaction as the change: nobody can see new chunks under the old generation.
+        await bumpGeneration(tx);
         return { id: row.id };
       });
     },
@@ -94,11 +113,14 @@ export function createRagRepo(db: Db) {
     /** Delete documents (their chunks go with them). Returns how many were deleted. */
     async deleteDocuments(ids: string[]): Promise<number> {
       if (ids.length === 0) return 0;
-      const deleted = await db
-        .delete(documents)
-        .where(inArray(documents.id, ids))
-        .returning({ id: documents.id });
-      return deleted.length;
+      return db.transaction(async (tx) => {
+        const deleted = await tx
+          .delete(documents)
+          .where(inArray(documents.id, ids))
+          .returning({ id: documents.id });
+        if (deleted.length > 0) await bumpGeneration(tx);
+        return deleted.length;
+      });
     },
 
     /**

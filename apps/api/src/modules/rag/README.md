@@ -5,6 +5,7 @@ Retrieval-augmented generation: policy documents in, relevant passages out.
 - **Public API** (`index.ts`): `createRagService({ db, llm, config, scanChunk? })` with
   - `ingest(dir, { prune?, force? }) -> { added, updated, unchanged, pruned, chunks, quarantined, quarantinedChunks, failed }`
   - `retrieve(query, { roles, k?, minScore? }) -> RetrievedChunk[]` (best first)
+  - `generation()`: the knowledge base's version number (layer 7). `embedQuery(text)` and `embeddingIdentity`, so a cache can embed a question once and pass it back as `retrieve(..., { queryEmbedding })`
   - `formatContextBlock(chunks)`: the fenced `<context>` block chat puts before the question
   - errors `EmbeddingModelMismatchError`, `EmbeddingShapeError`, `DocumentFormatError`.
 - **Ingest** (`pnpm rag:ingest <dir> [--prune] [--force]`, entry `src/ingest-cli.ts`): every `*.md` needs
@@ -28,9 +29,13 @@ Retrieval-augmented generation: policy documents in, relevant passages out.
   with another embedding than the configured `<LLM_PROVIDER>:<EMBED_MODEL>` (e.g. `fake:` vs
   `ollama:nomic-embed-text`), it throws `EmbeddingModelMismatchError` instead of
   comparing vectors from different models.
+- **Generation** (`kb_state`, one row): goes up by one, inside the same transaction, on every ingest that
+  adds, changes (`--force` too) or prunes a document, and on nothing else. It never goes down. Caches of
+  answers put it in their key, so re-ingesting invalidates them by construction, with no flush to forget.
 - **Config**: `EMBED_MODEL`, `EMBED_*_PREFIX`, `OLLAMA_EMBED_NUM_CTX`, `RAG_EMBED_BATCH_SIZE`,
   `RAG_TOP_K`, `RAG_MIN_SCORE`, `RAG_CHUNK_TOKENS`, `RAG_CHUNK_OVERLAP`.
 - **Depends on**: `llm` (embed), `core`, `@company-ai/contracts` (roles). **Owns tables**:
+  `kb_state(id, generation)`,
   `documents(id, source_path, title, acl_roles, sha256, embedding_model, ...)`,
   `chunks(id, document_id, ord, heading_path, content, embedding vector(768), quarantined, quarantine_reason)` with an HNSW
   `vector_cosine_ops` index. Only `rag.repo.ts` queries them.

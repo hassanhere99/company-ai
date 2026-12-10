@@ -182,6 +182,8 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
       retryTimers.clear();
     },
 
+    kindOf: (name) => findTool(name)?.kind,
+
     definitions(): ToolDef[] {
       return allTools().map((t) => ({
         name: t.name,

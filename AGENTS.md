@@ -56,19 +56,23 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 
 ## Module map
 
-| Module          | Purpose                                                                                                                                                                 | Tables                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB, Redis, MCP servers as optional/degraded). Module shape example.                                                 | none                        |
-| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                                                             | none                        |
-| `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.                                                  | `conversations`, `messages` |
-| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                                                       | none                        |
-| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.                                                | none                        |
-| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.                                                   | none                        |
-| `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip, quarantine of injected chunks), retrieve by cosine + role filter + min score.                      | `documents`, `chunks`       |
-| `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis.                                      | none (Redis)                |
-| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).                                        | `audit_log`                 |
-| `guardrails`    | Injection scoring (normalise + weighted rules, EN/Roman Urdu/Hindi/Urdu), spotlight markers, canary, streaming PII redaction, optional LLM classifier. Pure, no tables. | none                        |
-| `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                                                          | none                        |
+| Module          | Purpose                                                                                                                                                                                                                     | Tables                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `health`        | `GET /health/live` (liveness), `GET /health/ready` (DB, Redis, MCP servers as optional/degraded). Module shape example.                                                                                                     | none                              |
+| `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                                                                                                                 | none                              |
+| `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.                                                                                                      | `conversations`, `messages`       |
+| `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                                                                                                           | none                              |
+| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.                                                                                                    | none                              |
+| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.                                                                                                       | none                              |
+| `rag`           | Knowledge-base generation (`kb_state`, bumped by every changing ingest). Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip, quarantine of injected chunks), retrieve by cosine + role filter + min score. | `documents`, `chunks`, `kb_state` |
+| `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis.                                                                                          | none (Redis)                      |
+| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).                                                                                            | `audit_log`                       |
+| `guardrails`    | Injection scoring (normalise + weighted rules, EN/Roman Urdu/Hindi/Urdu), spotlight markers, canary, streaming PII redaction, optional LLM classifier. Pure, no tables.                                                     | none                              |
+| `cache`         | Answer cache: exact (Redis) and semantic (pgvector), keyed by who may see the answer (roles, KB generation, prompt hash, language, model). One `cacheable` function decides.                                                | `semantic_cache`                  |
+| `router`        | `route(turn)` picks `small` or `big` from explicit signals (greeting, length, action verbs and tools, retrieval score, conversation length). Pure, no tables.                                                               | none                              |
+| `usage`         | `llm_calls`: one row per model call and per cache hit; `GET /admin/usage/summary` (admin only).                                                                                                                             | `llm_calls`                       |
+| `limits`        | Per-user request token bucket and daily token budget (Redis), per-conversation lock. Fails open if Redis is down.                                                                                                           | none (Redis)                      |
+| `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                                                                                                              | none                              |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
 
@@ -102,7 +106,7 @@ Files appear only when needed. Look at `modules/health` for a working example.
 
 1. A module owns its data. Only its `*.repo.ts` touches its tables; others go through `index.ts`.
 2. Import through `index.ts` only. Never `modules/rag/rag.repo`. (depcheck)
-3. No cycles; direction is `chat -> {tools, rag, prompts, cache, guardrails, llm, conversations}
+3. No cycles; direction is `chat -> {tools, rag, prompts, cache, router, usage, limits, guardrails, llm, conversations}
 -> auth -> core`. `core/` never imports `modules/`. (depcheck)
 4. Define once, import everywhere. Never copy a type or function into a second module.
 5. No `utils/`, `helpers/`, `common/` folders. Business meaning goes in a module, plain

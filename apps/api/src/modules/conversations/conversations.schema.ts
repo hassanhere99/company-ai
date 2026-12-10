@@ -34,6 +34,8 @@ export const messages = pgTable(
     content: text('content').notNull(),
     /** True when the answer was cut short (client left, timeout, provider failure). */
     interrupted: boolean('interrupted').notNull().default(false),
+    /** True when the answer was replayed from the cache and no model produced it (layer 7). */
+    cached: boolean('cached').notNull().default(false),
     /** Which system prompt version produced this answer. Null on user messages. */
     promptVersion: text('prompt_version'),
     /** sha256 of that prompt's template, to trace an answer to the exact prompt. Null on user messages. */

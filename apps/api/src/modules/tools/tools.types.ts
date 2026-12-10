@@ -75,6 +75,8 @@ export interface ToolsService {
   stop(): void;
   /** The tools to offer the model. Empty when no server is up. */
   definitions(): ToolDef[];
+  /** Is this tool `read` or `write`? Undefined for an unknown name. Lets the router count what a user may use. */
+  kindOf(name: string): ToolKind | undefined;
   /**
    * Look the tool up and check the arguments against its schema, without calling anything.
    * `canUse` says whether this user may use a tool (the role filter of `auth`); a tool they may not
@@ -120,6 +122,11 @@ export type ConsumeResult =
   | { status: 'already_used' };
 
 export interface PendingActions {
+  /**
+   * Which conversation an action belongs to, WITHOUT consuming it, if `userId` is who it was made
+   * for and it is still pending. Lets the caller take the conversation lock before it consumes.
+   */
+  peek(actionId: string, userId: string): Promise<{ conversationId: string } | undefined>;
   create(action: PendingSave): Promise<{ actionId: string; expiresAt: Date }>;
   /**
    * Take an action out of the store, exactly once, if `userId` is who it was made for. Of any number

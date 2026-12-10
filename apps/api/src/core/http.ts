@@ -50,7 +50,7 @@ export function createHttpApp(logger: Logger): Hono<AppEnv> {
   app.onError((err, c) => {
     const { status, body } = toErrorResponse(err, c.get('requestId'));
     if (status >= 500) c.get('logger').error({ err }, 'unhandled error');
-    return c.json(body, status as 500);
+    return c.json(body, status as 500, err instanceof AppError ? err.headers : undefined);
   });
 
   return app;

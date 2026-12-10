@@ -4,27 +4,56 @@ import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
 import type { AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
+import type { CacheLookup, CacheService } from '../cache/index.js';
 import type { ConversationsService, StoredMessage } from '../conversations/index.js';
-import { findEmails, type GuardrailsService, type Turn } from '../guardrails/index.js';
+import { findEmails, redactText, type GuardrailsService, type Turn } from '../guardrails/index.js';
+import type { LimitsService, Lock } from '../limits/index.js';
 import { LLMAbortedError, type LLMProvider, type Msg } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
 import type { RagService } from '../rag/index.js';
+import {
+  hasStrongContext,
+  route,
+  routeResumedToolTurn,
+  type RouteDecision,
+  type RouterConfig,
+} from '../router/index.js';
 import type { ToolsService } from '../tools/index.js';
+import type { UsageService } from '../usage/index.js';
 import { buildPrompt } from './chat.context.js';
 import { toClientError } from './chat.errors.js';
 import { recordGuardrail } from './chat.guardrails.js';
-import { ResumeStateSchema, runToolLoop, type LoopDeps, type Progress } from './chat.loop.js';
+import {
+  newProgress,
+  ResumeStateSchema,
+  runToolLoop,
+  type LoopDeps,
+  type ModelCallInfo,
+  type Progress,
+} from './chat.loop.js';
+import { replayThroughGuard } from './chat.replay.js';
 
 export interface ChatServiceDeps {
   llm: LLMProvider;
   conversations: ConversationsService;
-  /** Which model answers when no tools are offered. A router picks per request in layer 7. */
-  model: string;
+  /** `MODEL_SMALL`: answers the turns the router sends to the small tier. Is never shown tools. */
+  smallModel: string;
+  /** `MODEL_BIG`: the other tier, and the only one shown tools (small models call them badly). */
+  bigModel: string;
+  /** What the router weighs: strong score, long message, long conversation, chunks for small. */
+  routerConfig: RouterConfig;
   /**
-   * Which model answers when tools are offered (`MODEL_BIG`). Small models call tools badly: wrong
-   * names, invented arguments. Layer 7's router will refine this choice.
+   * The answer cache. Optional: without it every question reaches a model. `generation` is the
+   * knowledge base's version (`rag.generation()`): it is part of the cache scope.
    */
-  toolModel: string;
+  cache?: {
+    service: Pick<CacheService, 'lookup' | 'store'>;
+    generation: () => Promise<number>;
+  };
+  /** One row per model call and cache hit. Optional. */
+  usage?: Pick<UsageService, 'record'>;
+  /** Rate limit, daily token budget and the conversation lock. Optional: without it nothing is limited. */
+  limits?: Pick<LimitsService, 'checkRequest' | 'recordTokens' | 'lockConversation'>;
   /** The MCP tools. Optional: without it (or with no server up) the chat is a plain Q&A. */
   tools?: ToolsService;
   /** Which tools each role is shown (`rbac.yaml`). */
@@ -106,10 +135,14 @@ function toMsg(m: StoredMessage): Msg {
 }
 
 export function createChatService({
-  llm,
   conversations,
-  model,
-  toolModel,
+  smallModel,
+  bigModel,
+  routerConfig,
+  cache,
+  usage,
+  limits,
+  llm,
   tools,
   auth,
   audit,
@@ -129,7 +162,7 @@ export function createChatService({
     contextChunkIds: () => string[],
   ): AsyncGenerator<SseEvent> {
     const { userId, conversationId, signal, logger } = ctx;
-    const progress: Progress = { partialAnswer: '' };
+    const progress = newProgress();
     try {
       yield* loop(progress);
     } catch (err) {
@@ -159,6 +192,49 @@ export function createChatService({
     }
   }
 
+  /** Hold the conversation lock for as long as the stream lives, and free it however the stream ends. */
+  async function* holding(
+    lock: Lock | undefined,
+    inner: AsyncGenerator<SseEvent>,
+  ): AsyncGenerator<SseEvent> {
+    // Only now, when someone starts reading: a stream nobody reads must not keep its lock alive.
+    lock?.keepAlive();
+    try {
+      yield* inner;
+    } finally {
+      await lock?.release();
+    }
+  }
+
+  /** Writes the usage row and the token-budget entry of one model call. Neither may fail the chat. */
+  const modelCallRecorder =
+    (ctx: {
+      userId: string;
+      requestId: string;
+      conversationId: string;
+      cacheResult: 'miss' | 'skipped';
+    }) =>
+    async (call: ModelCallInfo): Promise<void> => {
+      const tokens = call.usage.promptTokens + call.usage.completionTokens;
+      await Promise.all([
+        usage?.record({
+          requestId: ctx.requestId,
+          userSub: ctx.userId,
+          conversationId: ctx.conversationId,
+          model: call.model,
+          route: call.tier,
+          reason: call.reason,
+          promptTokens: call.usage.promptTokens,
+          completionTokens: call.usage.completionTokens,
+          latencyMs: call.latencyMs,
+          cacheResult: ctx.cacheResult,
+          escalated: call.escalated,
+          outcome: call.outcome,
+        }),
+        limits?.recordTokens(ctx.userId, tokens),
+      ]);
+    };
+
   const loopDeps = (input: {
     userId: string;
     userToken: string;
@@ -168,218 +244,379 @@ export function createChatService({
     turn: Turn;
     signal: AbortSignal;
     logger: Logger;
+    route: RouteDecision;
+    strongContext: boolean;
+    cacheResult: 'miss' | 'skipped';
   }): LoopDeps => ({
     llm,
     conversations,
     tools,
-    toolModel,
-    model,
+    smallModel,
+    bigModel,
     maxIterations: maxToolIterations,
     auth,
     audit,
+    onModelCall: modelCallRecorder(input),
     ...input,
   });
 
   return {
     async start({ userId, userName, email, userToken, roles, requestId, request, signal, logger }) {
+      // Before any work: a user over their limit costs a Redis call, not a database or a model call.
+      await limits?.checkRequest(userId);
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
-      const history = request.conversationId
-        ? await conversations.loadHistory(userId, conversationId)
-        : [];
+      // One turn at a time: a second concurrent turn in this conversation gets a 409 here.
+      const lock = await limits?.lockConversation(userId, conversationId);
+      try {
+        const history = request.conversationId
+          ? await conversations.loadHistory(userId, conversationId)
+          : [];
 
-      // Store the question first: if the model fails or the process dies, it is not lost.
-      await conversations.append(userId, conversationId, {
-        role: 'user',
-        content: request.message,
-      });
+        // Store the question first: if the model fails or the process dies, it is not lost.
+        await conversations.append(userId, conversationId, {
+          role: 'user',
+          content: request.message,
+        });
 
-      const prompt = prompts.render({
-        ...persona,
-        userName,
-        today: now().toISOString().slice(0, 10),
-      });
-      // What the model is told = the prompt template + this layer's static text. One hash names both.
-      const promptTrace = {
-        version: `${prompt.version}+${guardrails.promptTrace.version}`,
-        hash: createHash('sha256')
-          .update(`${prompt.hash}\n${guardrails.promptTrace.hash}`)
-          .digest('hex'),
-      };
-      /** Chunks the model was shown, in citation order. Stored with the answer. */
-      let contextChunkIds: string[] = [];
-      const auditCtx = { userId, roles, requestId };
+        const prompt = prompts.render({
+          ...persona,
+          userName,
+          today: now().toISOString().slice(0, 10),
+        });
+        // What the model is told = the prompt template + this layer's static text. One hash names both.
+        const promptTrace = {
+          version: `${prompt.version}+${guardrails.promptTrace.version}`,
+          hash: createHash('sha256')
+            .update(`${prompt.hash}\n${guardrails.promptTrace.hash}`)
+            .digest('hex'),
+        };
+        /** Chunks the model was shown, in citation order. Stored with the answer. */
+        let contextChunkIds: string[] = [];
+        const auditCtx = { userId, roles, requestId };
 
-      async function* events(progress: Progress): AsyncGenerator<SseEvent> {
-        // Before anything else: a blocked message costs no retrieval, no embedding, no model call.
-        const verdict = await guardrails.checkInput(request.message, { signal, logger });
-        if (verdict.decision === 'block') {
-          logger.warn(
-            { conversationId, score: verdict.score, rules: verdict.rules },
-            'message blocked by the injection guardrail',
-          );
-          await recordGuardrail(audit, auditCtx, 'input', {
-            decision: 'denied',
-            reason: 'injection_blocked',
-            args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
-          });
-          // A product answer, not a failure: ordinary tokens and a `done`, not an `error` event.
-          const refusal = guardrails.refusal(request.message);
-          const saved = await conversations.append(userId, conversationId, {
-            role: 'assistant',
-            content: refusal,
-            prompt: promptTrace,
-            contextChunkIds: [],
-          });
-          for (const piece of refusal.match(/\S+\s*/g) ?? []) {
-            yield { event: 'token', data: { text: piece } };
+        async function* events(progress: Progress): AsyncGenerator<SseEvent> {
+          const startedAt = performance.now();
+          // Before anything else: a blocked message costs no cache lookup, no retrieval, no model call,
+          // and is never stored or served from the cache.
+          const verdict = await guardrails.checkInput(request.message, { signal, logger });
+          if (verdict.decision === 'block') {
+            logger.warn(
+              { conversationId, score: verdict.score, rules: verdict.rules },
+              'message blocked by the injection guardrail',
+            );
+            await recordGuardrail(audit, auditCtx, 'input', {
+              decision: 'denied',
+              reason: 'injection_blocked',
+              args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
+            });
+            // A product answer, not a failure: ordinary tokens and a `done`, not an `error` event.
+            const refusal = guardrails.refusal(request.message);
+            const saved = await conversations.append(userId, conversationId, {
+              role: 'assistant',
+              content: refusal,
+              prompt: promptTrace,
+              contextChunkIds: [],
+            });
+            for (const piece of refusal.match(/\S+\s*/g) ?? []) {
+              yield { event: 'token', data: { text: piece } };
+            }
+            yield {
+              event: 'done',
+              data: {
+                conversationId,
+                messageId: saved.id,
+                usage: { promptTokens: 0, completionTokens: 0 },
+                cached: false,
+              },
+            };
+            return;
           }
-          yield {
-            event: 'done',
-            data: {
-              conversationId,
-              messageId: saved.id,
-              usage: { promptTokens: 0, completionTokens: 0 },
-            },
-          };
-          return;
-        }
-        const flagged = verdict.decision === 'flag';
-        if (flagged) {
-          logger.info(
-            { conversationId, score: verdict.score, rules: verdict.rules },
-            'message flagged by the injection guardrail',
-          );
-          await recordGuardrail(audit, auditCtx, 'input', {
-            decision: 'allowed',
-            reason: 'injection_flagged',
-            args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
+          const flagged = verdict.decision === 'flag';
+          if (flagged) {
+            logger.info(
+              { conversationId, score: verdict.score, rules: verdict.rules },
+              'message flagged by the injection guardrail',
+            );
+            await recordGuardrail(audit, auditCtx, 'input', {
+              decision: 'allowed',
+              reason: 'injection_flagged',
+              args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
+            });
+          }
+          const turn = guardrails.newTurn({
+            flagged,
+            language: verdict.language,
+            // Emails the caller typed may be echoed back; anyone else's is redacted from the answer.
+            allowedEmails: [...(email ? [email] : []), ...findEmails(request.message)],
           });
-        }
-        const turn = guardrails.newTurn({
-          flagged,
-          language: verdict.language,
-          // Emails the caller typed may be echoed back; anyone else's is redacted from the answer.
-          allowedEmails: [...(email ? [email] : []), ...findEmails(request.message)],
-        });
 
-        const retrieved = await rag.retrieve(request.message, { roles });
-        const fitted = buildPrompt({
-          system: `${prompt.text}\n\n${turn.systemAppendix()}`,
-          markChunk: (chunk, text) => turn.spotlight('document', chunk.sourcePath, text),
-          history: history.map(toMsg),
-          question: request.message,
-          chunks: retrieved,
-          budgetTokens: contextBudgetTokens,
-        });
-        if (fitted.droppedChunks > 0 || fitted.droppedMessages > 0 || fitted.overBudget) {
-          logger.info(
-            {
-              conversationId,
-              droppedChunks: fitted.droppedChunks,
-              droppedMessages: fitted.droppedMessages,
-              estimatedTokens: fitted.estimatedTokens,
-              overBudget: fitted.overBudget,
-            },
-            'context trimmed to fit the budget',
-          );
-        }
-        contextChunkIds = fitted.kept.map((c) => c.chunkId);
-        // Sources first, so the client can show them while the answer is still being written.
-        for (const [i, c] of fitted.kept.entries()) {
-          yield {
-            event: 'citation',
-            data: {
-              n: i + 1,
-              documentId: c.documentId,
-              chunkId: c.chunkId,
-              title: c.title,
-              headingPath: c.headingPath,
-              score: c.score,
-            },
+          // ---- the cache: only a first, unflagged turn asks it, and only a first one may fill it
+          let scope:
+            { roles: Role[]; generation: number; promptHash: string; language: string } | undefined;
+          let lookup: CacheLookup = {};
+          if (cache && history.length === 0 && !flagged) {
+            try {
+              scope = {
+                roles,
+                generation: await cache.generation(),
+                promptHash: promptTrace.hash,
+                language: verdict.language,
+              };
+            } catch (err) {
+              logger.warn({ err }, 'knowledge base generation unavailable: not using the cache');
+            }
+          }
+          if (cache && scope) {
+            lookup = await cache.service.lookup({
+              ...scope,
+              message: request.message,
+              models: [...new Set([smallModel, bigModel])],
+              signal,
+            });
+            if (lookup.hit) {
+              const { hit } = lookup;
+              logger.info(
+                { conversationId, kind: hit.kind, similarity: hit.similarity },
+                'answered from the cache',
+              );
+              for (const citation of hit.citations) yield { event: 'citation', data: citation };
+              // The cached text is replayed through this request's own output guard.
+              const sent = yield* replayThroughGuard(turn, audit, auditCtx, hit.answer);
+              const saved = await conversations.append(userId, conversationId, {
+                role: 'assistant',
+                content: sent,
+                cached: true,
+                prompt: promptTrace,
+                contextChunkIds: hit.citations.map((c) => c.chunkId),
+              });
+              await usage?.record({
+                requestId,
+                userSub: userId,
+                conversationId,
+                model: hit.model,
+                reason: `cache_${hit.kind}`,
+                promptTokens: 0,
+                completionTokens: 0,
+                latencyMs: Math.round(performance.now() - startedAt),
+                cacheResult: hit.kind,
+              });
+              yield {
+                event: 'done',
+                data: {
+                  conversationId,
+                  messageId: saved.id,
+                  usage: { promptTokens: 0, completionTokens: 0 },
+                  cached: true,
+                },
+              };
+              return;
+            }
+          }
+          const cacheResult = scope ? 'miss' : 'skipped';
+
+          const retrieved = await rag.retrieve(request.message, {
+            roles,
+            ...(lookup.queryEmbedding ? { queryEmbedding: lookup.queryEmbedding } : {}),
+          });
+
+          // ---- the router: which model answers this turn
+          const retrieval = {
+            topScore: retrieved.reduce((best, c) => Math.max(best, c.score), 0),
+            relevantChunks: retrieved.length,
           };
-        }
-        yield* runToolLoop(
-          loopDeps({ userId, userToken, roles, requestId, conversationId, turn, signal, logger }),
-          {
-            transcript: fitted.messages,
-            iteration: 0,
-            usage: { promptTokens: 0, completionTokens: 0 },
-            prompt: promptTrace,
-            contextChunkIds,
-            guard: turn.state,
-          },
-          progress,
-        );
-      }
+          const shown = (tools?.definitions() ?? []).filter((d) => auth.canUse(roles, d.name));
+          const reads = shown.filter((d) => tools?.kindOf(d.name) === 'read').length;
+          const decision = route(
+            {
+              message: request.message,
+              historyMessages: history.length,
+              retrieval,
+              tools: { read: reads, write: shown.length - reads },
+            },
+            routerConfig,
+          );
+          logger.info(
+            { conversationId, model: decision.model, reason: decision.reason, ...retrieval },
+            'routed',
+          );
 
-      return {
-        conversationId,
-        events: guarded(
-          events,
-          { userId, conversationId, signal, logger },
-          promptTrace,
-          () => contextChunkIds,
-        ),
-      };
+          const fitted = buildPrompt({
+            system: `${prompt.text}\n\n${turn.systemAppendix()}`,
+            markChunk: (chunk, text) => turn.spotlight('document', chunk.sourcePath, text),
+            history: history.map(toMsg),
+            question: request.message,
+            chunks: retrieved,
+            budgetTokens: contextBudgetTokens,
+          });
+          if (fitted.droppedChunks > 0 || fitted.droppedMessages > 0 || fitted.overBudget) {
+            logger.info(
+              {
+                conversationId,
+                droppedChunks: fitted.droppedChunks,
+                droppedMessages: fitted.droppedMessages,
+                estimatedTokens: fitted.estimatedTokens,
+                overBudget: fitted.overBudget,
+              },
+              'context trimmed to fit the budget',
+            );
+          }
+          contextChunkIds = fitted.kept.map((c) => c.chunkId);
+          const citations = fitted.kept.map((c, i) => ({
+            n: i + 1,
+            documentId: c.documentId,
+            chunkId: c.chunkId,
+            title: c.title,
+            headingPath: c.headingPath,
+            score: c.score,
+          }));
+          // Sources first, so the client can show them while the answer is still being written.
+          for (const citation of citations) yield { event: 'citation', data: citation };
+          yield* runToolLoop(
+            loopDeps({
+              userId,
+              userToken,
+              roles,
+              requestId,
+              conversationId,
+              turn,
+              signal,
+              logger,
+              route: decision,
+              strongContext: hasStrongContext(retrieval, routerConfig),
+              cacheResult,
+            }),
+            {
+              transcript: fitted.messages,
+              iteration: 0,
+              usage: { promptTokens: 0, completionTokens: 0 },
+              prompt: promptTrace,
+              contextChunkIds,
+              guard: turn.state,
+            },
+            progress,
+          );
+
+          // ---- the answer is out: store it if (and only if) it may be shared
+          if (cache && scope && progress.model) {
+            const stored = await cache.service.store({
+              ...scope,
+              message: request.message,
+              model: progress.model,
+              // What is shared is what no asker's own email survives in.
+              answer: redactText(progress.partialAnswer).text,
+              citations,
+              facts: {
+                historyMessages: history.length,
+                inputDecision: verdict.decision,
+                toolCalls: progress.toolCalls,
+                completion: progress.leaked
+                  ? 'canary_cut'
+                  : progress.completed
+                    ? 'completed'
+                    : 'error',
+                answer: progress.partialAnswer,
+                askerIdentifiers: [userName, email],
+              },
+              ...(lookup.queryEmbedding ? { queryEmbedding: lookup.queryEmbedding } : {}),
+            });
+            logger.debug({ conversationId, stored }, 'cache store decision');
+          }
+        }
+
+        return {
+          conversationId,
+          events: holding(
+            lock,
+            guarded(
+              events,
+              { userId, conversationId, signal, logger },
+              promptTrace,
+              () => contextChunkIds,
+            ),
+          ),
+        };
+      } catch (err) {
+        await lock?.release();
+        throw err;
+      }
     },
 
     async confirm({ userId, userToken, roles, requestId, actionId, approve, signal, logger }) {
       if (!tools) throw AppError.notFound('Action not found');
-      const consumed = await tools.pending.consume(actionId, userId);
-      if (consumed.status === 'already_used') {
-        throw new AppError('conflict', 409, 'This action has already been answered');
-      }
-      if (consumed.status !== 'ok') throw AppError.notFound('Action not found or expired');
+      await limits?.checkRequest(userId);
+      // The same lock as a new message in that conversation: an approval must not run while a turn is
+      // still writing history. Peeked first, because consuming the action and then being refused
+      // the lock would lose the action.
+      const peeked = await tools.pending.peek(actionId, userId);
+      const lock = peeked
+        ? await limits?.lockConversation(userId, peeked.conversationId)
+        : undefined;
+      try {
+        const consumed = await tools.pending.consume(actionId, userId);
+        if (consumed.status === 'already_used') {
+          throw new AppError('conflict', 409, 'This action has already been answered');
+        }
+        if (consumed.status !== 'ok') throw AppError.notFound('Action not found or expired');
 
-      const { action } = consumed;
-      const state = ResumeStateSchema.safeParse(action.payload);
-      if (!state.success) {
-        logger.error({ actionId }, 'pending action holds an unreadable state');
-        throw AppError.notFound('Action not found or expired');
-      }
-      const { conversationId } = action;
-      logger.info(
-        { actionId, tool: action.tool, approve, conversationId },
-        'write action answered',
-      );
+        const { action } = consumed;
+        const state = ResumeStateSchema.safeParse(action.payload);
+        if (!state.success) {
+          logger.error({ actionId }, 'pending action holds an unreadable state');
+          throw AppError.notFound('Action not found or expired');
+        }
+        const { conversationId } = action;
+        logger.info(
+          { actionId, tool: action.tool, approve, conversationId },
+          'write action answered',
+        );
 
-      return {
-        conversationId,
-        events: guarded(
-          (progress) =>
-            runToolLoop(
-              loopDeps({
-                userId,
-                userToken,
-                roles,
-                requestId,
-                conversationId,
-                // The same markers and canary as the request that proposed the action.
-                turn: guardrails.newTurn(state.data.guard),
-                signal,
-                logger,
-              }),
-              {
-                transcript: state.data.transcript,
-                iteration: state.data.iteration,
-                usage: state.data.usage,
-                prompt: state.data.prompt,
-                contextChunkIds: state.data.contextChunkIds,
-                guard: state.data.guard,
-                resume: {
-                  round: state.data.round,
-                  actionId,
-                  approved: approve,
-                  approvedArgs: action.args,
-                },
-              },
-              progress,
+        return {
+          conversationId,
+          events: holding(
+            lock,
+            guarded(
+              (progress) =>
+                runToolLoop(
+                  loopDeps({
+                    userId,
+                    userToken,
+                    roles,
+                    requestId,
+                    conversationId,
+                    // The same markers and canary as the request that proposed the action.
+                    turn: guardrails.newTurn(state.data.guard),
+                    signal,
+                    logger,
+                    route: routeResumedToolTurn(),
+                    strongContext: false,
+                    cacheResult: 'skipped',
+                  }),
+                  {
+                    transcript: state.data.transcript,
+                    iteration: state.data.iteration,
+                    usage: state.data.usage,
+                    prompt: state.data.prompt,
+                    contextChunkIds: state.data.contextChunkIds,
+                    guard: state.data.guard,
+                    resume: {
+                      round: state.data.round,
+                      actionId,
+                      approved: approve,
+                      approvedArgs: action.args,
+                    },
+                  },
+                  progress,
+                ),
+              { userId, conversationId, signal, logger },
+              state.data.prompt,
+              () => state.data.contextChunkIds,
             ),
-          { userId, conversationId, signal, logger },
-          state.data.prompt,
-          () => state.data.contextChunkIds,
-        ),
-      };
+          ),
+        };
+      } catch (err) {
+        await lock?.release();
+        throw err;
+      }
     },
   };
 }

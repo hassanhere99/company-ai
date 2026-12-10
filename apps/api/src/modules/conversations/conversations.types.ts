@@ -19,6 +19,8 @@ export interface StoredMessage {
   role: MessageRole;
   content: string;
   interrupted: boolean;
+  /** True on an assistant message that was replayed from the cache instead of generated. */
+  cached: boolean;
   /** Set on assistant messages: the prompt version that was in force. */
   promptVersion: string | null;
   promptHash: string | null;
@@ -37,6 +39,8 @@ export interface NewMessage {
   role: MessageRole;
   content: string;
   interrupted?: boolean;
+  /** For an assistant message replayed from the cache. */
+  cached?: boolean;
   /** For assistant messages: which system prompt produced the answer. */
   prompt?: { version: string; hash: string };
   /** For assistant messages: the retrieved chunks that were in the context, in citation order. */

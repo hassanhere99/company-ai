@@ -109,6 +109,63 @@ describe('composition root', () => {
     expect((await api.app.request('/health/live')).status).toBe(200);
   });
 
+  it('serves the usage summary to a verified admin and to nobody else', async () => {
+    const adminToken = await idp.userToken({
+      sub: 'app-test-admin',
+      name: 'Admin',
+      email: 'admin@acme.test',
+      roles: ['admin'],
+    });
+    const asAdmin = await api.app.request('/admin/usage/summary', {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(asAdmin.status).toBe(200);
+    const summary = (await asAdmin.json()) as { cache: { hitRate: number } };
+    expect(typeof summary.cache.hitRate).toBe('number');
+    expect((await api.app.request('/admin/usage/summary', { headers: auth })).status).toBe(403);
+    expect((await api.app.request('/admin/usage/summary')).status).toBe(401);
+  });
+
+  it('counts a repeated greeting as a cache hit in the admin summary, and replays it flagged cached', async () => {
+    const adminToken = await idp.userToken({
+      sub: 'app-test-admin',
+      name: 'Admin',
+      email: 'admin@acme.test',
+      roles: ['admin'],
+    });
+    const summaryNow = async () => {
+      const res = await api.app.request('/admin/usage/summary', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      return (await res.json()) as { cache: { exact: number; misses: number } };
+    };
+    const ask = async (sub: string) => {
+      const who = await idp.userToken({
+        sub,
+        name: 'Zaheer Qureshi',
+        email: `${sub}@acme.test`,
+        roles: ['employee'],
+      });
+      const res = await api.app.request('/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${who}` },
+        body: JSON.stringify({ message: `hi ${suffix}` }),
+      });
+      return await res.text();
+    };
+    const suffix = `there-${Date.now()}`; // a greeting nobody has said before
+    const before = await summaryNow();
+
+    const first = await ask('app-test-hi-1');
+    const second = await ask('app-test-hi-2');
+
+    expect(first).toContain('"cached":false');
+    expect(second).toContain('"cached":true');
+    const after = await summaryNow();
+    expect(after.cache.misses - before.cache.misses).toBe(1);
+    expect(after.cache.exact - before.cache.exact).toBe(1);
+  });
+
   it('refuses to build the app with AUTH_MODE=dev in production, even if loadConfig was bypassed', () => {
     expect(() =>
       createApp({ ...config, AUTH_MODE: 'dev', NODE_ENV: 'production' }, createLogger(config)),

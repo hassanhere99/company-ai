@@ -146,6 +146,7 @@ export async function startApi(options: {
     TOOL_TIMEOUT_MS: '5000',
     TOOL_CONFIRM_TTL_SECONDS: String(options.confirmTtlSeconds ?? 300),
     MCP_DISCOVERY_RETRY_MS: '100',
+    CACHE_ENABLED: 'off', // these tests count model calls: the cache has its own tests (chat.cache.test.ts)
     ...options.env,
   });
   const api = createApp(config, createLogger(config), { llm: options.llm });

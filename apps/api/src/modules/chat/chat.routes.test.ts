@@ -40,6 +40,7 @@ import {
   expectedPromptTrace,
   recordingAudit,
   testGuardrails,
+  testRouterConfig,
 } from './chat.testkit.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
@@ -73,8 +74,9 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
       createChatService({
         llm,
         conversations,
-        model: 'test-model',
-        toolModel: 'test-model-big',
+        smallModel: 'test-model',
+        bigModel: 'test-model-big',
+        routerConfig: testRouterConfig,
         auth: permissiveAuth,
         audit: recordingAudit(),
         guardrails: options.guardrails ?? testGuardrails(),

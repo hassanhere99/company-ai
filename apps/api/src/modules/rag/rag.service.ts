@@ -28,6 +28,16 @@ export interface RagService {
    * when the stored vectors came from another model than the configured one.
    */
   retrieve(query: string, options: RetrieveOptions): Promise<RetrievedChunk[]>;
+  /**
+   * The knowledge base's generation: goes up by one on every ingest that adds, changes or prunes a
+   * document (and on nothing else), never down. Part of the key of every cache that holds answers
+   * derived from the documents.
+   */
+  generation(): Promise<number>;
+  /** `<provider>:<model>` of the query embeddings: vectors are only comparable within one identity. */
+  readonly embeddingIdentity: string;
+  /** Embed a question exactly as `retrieve` does (task prefix included), so the vector can be reused. */
+  embedQuery(text: string): Promise<number[]>;
 }
 
 export function createRagService({
@@ -54,13 +64,17 @@ export function createRagService({
   return {
     ingest,
 
-    async retrieve(query, { roles, k = config.topK, minScore = config.minScore }) {
+    generation: () => repo.generation(),
+    embeddingIdentity: embedder.identity,
+    embedQuery: (text) => embedder.embedQuery(text),
+
+    async retrieve(query, { roles, k = config.topK, minScore = config.minScore, queryEmbedding }) {
       // Checked before embedding the query: no point asking the model when we must refuse anyway.
       const stored = await repo.embeddingModels();
       if (stored.some((m) => m !== embedder.identity)) {
         throw new EmbeddingModelMismatchError(stored, embedder.identity);
       }
-      const embedding = await embedder.embedQuery(query);
+      const embedding = queryEmbedding ?? (await embedder.embedQuery(query));
       const found = await repo.search({ embedding, roles, limit: k });
       return found.filter((c) => c.score >= minScore);
     },
