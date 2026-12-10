@@ -101,8 +101,17 @@ export function createOllamaProvider(options: OllamaProviderOptions): LLMProvide
     const body = {
       model: req.model,
       stream: true,
-      options: { num_ctx: options.numCtx, num_predict: options.maxOutputTokens },
+      // Every option is explicit; a per-request cap or temperature only narrows the configured ones.
+      options: {
+        num_ctx: options.numCtx,
+        num_predict: Math.min(
+          req.maxOutputTokens ?? options.maxOutputTokens,
+          options.maxOutputTokens,
+        ),
+        ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
+      },
       messages: req.messages.map(toOllamaMessage),
+      ...(req.format ? { format: req.format } : {}),
       ...(req.tools?.length
         ? {
             tools: req.tools.map((t) => ({

@@ -31,6 +31,15 @@ export interface ChatRequest {
   messages: Msg[];
   tools?: ToolDef[];
   signal?: AbortSignal;
+  /**
+   * Make the model answer with JSON that matches this JSON Schema (Ollama's structured outputs, the
+   * `format` field). For classifiers and extractors, which must return something a program can parse.
+   */
+  format?: Record<string, unknown>;
+  /** Sampling temperature. Unset = the provider's configured default. 0 for classifiers. */
+  temperature?: number;
+  /** Cap on generated tokens for this call. Unset = the provider's configured cap (`LLM_MAX_OUTPUT_TOKENS`). */
+  maxOutputTokens?: number;
 }
 
 export type ChatChunk =
