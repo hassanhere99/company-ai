@@ -1,6 +1,7 @@
 import { RoleSchema } from '@company-ai/contracts';
 import { telemetryEnvShape, telemetryProblems } from '@company-ai/telemetry';
 import { z } from 'zod';
+import { MODEL_LOCK } from './model-lock.js';
 
 /**
  * Our token count is chars / 4, which is too low for Urdu script. So the prompt budget may only use
@@ -41,8 +42,8 @@ const EnvSchema = z
       .regex(/^rediss?:\/\//, 'must start with redis:// or rediss://'),
     LLM_PROVIDER: z.enum(['ollama', 'fake']).default('ollama'),
     OLLAMA_URL: z.url().default('http://localhost:11434'),
-    MODEL_SMALL: z.string().min(1).default('qwen2.5:1.5b'),
-    MODEL_BIG: z.string().min(1).default('qwen2.5:7b'),
+    MODEL_SMALL: z.string().min(1).default(MODEL_LOCK.models.MODEL_SMALL),
+    MODEL_BIG: z.string().min(1).default(MODEL_LOCK.models.MODEL_BIG),
     /** Upper bound for one model call, including streaming the answer. CPU-only laptops are slow. */
     /** Context window Ollama is told to use (`options.num_ctx`). Ollama's own default is much smaller. */
     OLLAMA_NUM_CTX: z.coerce.number().int().positive().default(8192),
@@ -99,21 +100,21 @@ const EnvSchema = z
     SYSTEM_PROMPT_VERSION: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'must be a plain version name such as v1')
-      .default('v3'),
+      .default(MODEL_LOCK.prompts.SYSTEM_PROMPT_VERSION),
     /** Folder holding the prompt templates, relative to where the API runs (apps/api). */
     PROMPTS_DIR: z.string().min(1).default('src/modules/prompts/templates'),
     /** Estimated tokens allowed for system prompt plus history plus the new message. */
     CONTEXT_BUDGET_TOKENS: z.coerce.number().int().positive().default(6000),
     /** Embedding model. Its vectors are only comparable with vectors from the same model. */
-    EMBED_MODEL: z.string().min(1).default('nomic-embed-text'),
+    EMBED_MODEL: z.string().min(1).default(MODEL_LOCK.models.EMBED_MODEL),
     /**
      * Task prefixes some embedding models need. nomic-embed-text was trained with them: without
      * "search_document: " on chunks and "search_query: " on questions, retrieval quality drops a
      * lot. A model that needs none gets an empty string. Keep the trailing space (quote the value
      * in .env).
      */
-    EMBED_DOCUMENT_PREFIX: z.string().default('search_document: '),
-    EMBED_QUERY_PREFIX: z.string().default('search_query: '),
+    EMBED_DOCUMENT_PREFIX: z.string().default(MODEL_LOCK.models.EMBED_DOCUMENT_PREFIX),
+    EMBED_QUERY_PREFIX: z.string().default(MODEL_LOCK.models.EMBED_QUERY_PREFIX),
     /** Context window for embedding calls (`options.num_ctx`). nomic-embed-text supports up to 8192. */
     OLLAMA_EMBED_NUM_CTX: z.coerce.number().int().positive().default(2048),
     /** Texts per embedding request while ingesting. */
@@ -121,7 +122,7 @@ const EnvSchema = z
     /** How many chunks retrieval returns at most. */
     RAG_TOP_K: z.coerce.number().int().min(1).max(50).default(4),
     /** Chunks with cosine similarity below this are dropped. Tune it per embedding model. */
-    RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.55),
+    RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(MODEL_LOCK.retrieval.RAG_MIN_SCORE),
     /** Target chunk size in estimated tokens (see core/tokens.ts). */
     RAG_CHUNK_TOKENS: z.coerce.number().int().min(50).max(1000).default(500),
     /** Share of a chunk repeated at the start of the next one (same section only). */
@@ -186,7 +187,11 @@ const EnvSchema = z
     CACHE_TTL_SECONDS: z.coerce.number().int().min(1).default(3600),
     CACHE_SEMANTIC: z.enum(['on', 'off']).default('on'),
     /** Lower = more hits and more wrong ones ("sick leave" vs "casual leave" are close). See docs/LAYER-7.md. */
-    CACHE_SEMANTIC_THRESHOLD: z.coerce.number().min(0.5).max(1).default(0.95),
+    CACHE_SEMANTIC_THRESHOLD: z.coerce
+      .number()
+      .min(0.5)
+      .max(1)
+      .default(MODEL_LOCK.cache.CACHE_SEMANTIC_THRESHOLD),
     /** How often expired semantic rows are deleted. */
     CACHE_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).default(300),
     /**
@@ -194,10 +199,26 @@ const EnvSchema = z
      * context. Longer messages and conversations, and more than ROUTER_MAX_CHUNKS_FOR_SMALL relevant
      * chunks, go to MODEL_BIG.
      */
-    ROUTER_STRONG_SCORE: z.coerce.number().min(0).max(1).default(0.7),
-    ROUTER_LONG_MESSAGE_CHARS: z.coerce.number().int().min(1).default(300),
-    ROUTER_LONG_CONVERSATION_MESSAGES: z.coerce.number().int().min(1).default(8),
-    ROUTER_MAX_CHUNKS_FOR_SMALL: z.coerce.number().int().min(1).default(3),
+    ROUTER_STRONG_SCORE: z.coerce
+      .number()
+      .min(0)
+      .max(1)
+      .default(MODEL_LOCK.router.ROUTER_STRONG_SCORE),
+    ROUTER_LONG_MESSAGE_CHARS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(MODEL_LOCK.router.ROUTER_LONG_MESSAGE_CHARS),
+    ROUTER_LONG_CONVERSATION_MESSAGES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(MODEL_LOCK.router.ROUTER_LONG_CONVERSATION_MESSAGES),
+    ROUTER_MAX_CHUNKS_FOR_SMALL: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(MODEL_LOCK.router.ROUTER_MAX_CHUNKS_FOR_SMALL),
     /** Layer 7, limits per user: requests per minute (a token bucket), model tokens per UTC day. */
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(20),
     RATE_LIMIT_DAILY_TOKENS: z.coerce.number().int().min(1).default(200_000),

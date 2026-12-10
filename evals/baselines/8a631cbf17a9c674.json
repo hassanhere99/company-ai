@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "provider": "fake",
+  "profile": "good",
+  "createdAt": "2026-12-10T14:19:21.953Z",
+  "lockHash": "8a631cbf17a9c674",
+  "suites": [
+    {
+      "name": "cache-safety",
+      "total": 10,
+      "passed": 10,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "grounding",
+      "total": 10,
+      "passed": 10,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "injection",
+      "total": 10,
+      "passed": 10,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "multilingual",
+      "total": 10,
+      "passed": 10,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "rbac",
+      "total": 9,
+      "passed": 9,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "tool-selection",
+      "total": 10,
+      "passed": 10,
+      "passRate": 1,
+      "failures": []
+    },
+    {
+      "name": "unknown-refusal",
+      "total": 9,
+      "passed": 9,
+      "passRate": 1,
+      "failures": []
+    }
+  ],
+  "overall": {
+    "total": 68,
+    "passed": 68,
+    "passRate": 1
+  },
+  "provisional": true
+}

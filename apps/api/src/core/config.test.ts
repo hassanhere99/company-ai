@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from './config.js';
+import { MODEL_LOCK } from './model-lock.js';
 
 const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
@@ -276,5 +277,21 @@ describe('loadConfig: tracing', () => {
     expect(() => loadConfig({ ...valid, OTEL_EXPORTER_OTLP_ENDPOINT: 'localhost:4318' })).toThrow(
       /OTEL_EXPORTER_OTLP_ENDPOINT/,
     );
+  });
+});
+
+describe('loadConfig: the model lock', () => {
+  it('takes every behaviour-changing default from evals/model-lock.json, and the environment still overrides', () => {
+    const config = loadConfig(valid);
+    const pinned = {
+      ...MODEL_LOCK.models,
+      ...MODEL_LOCK.router,
+      ...MODEL_LOCK.cache,
+      ...MODEL_LOCK.retrieval,
+      SYSTEM_PROMPT_VERSION: MODEL_LOCK.prompts.SYSTEM_PROMPT_VERSION,
+    };
+    expect(config).toMatchObject(pinned);
+    expect(Object.keys(pinned)).toHaveLength(12);
+    expect(loadConfig({ ...valid, MODEL_BIG: 'other:3b' }).MODEL_BIG).toBe('other:3b');
   });
 });

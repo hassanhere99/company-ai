@@ -45,7 +45,8 @@ module.exports = {
       comment: 'evals/ is a consumer of the system, never a dependency of it.',
       severity: 'error',
       from: { path: '^(apps|packages|integration)/' },
-      to: { path: '^evals/' },
+      // The one exception: the pinned settings the API's config defaults come from.
+      to: { path: '^evals/', pathNot: '^evals/model-lock\\.json$' },
     },
     {
       name: 'packages-must-not-import-apps',

@@ -21,6 +21,9 @@ Postgres 16/pgvector, Redis 7, zod, pino, Vitest, the official MCP SDK (Streamab
 | `pnpm test`                                        | Vitest (needs Postgres + Redis; migrates `company_ai_test` once per run)  |
 | `pnpm --filter @company-ai/mcp-hr db:generate`     | generate a migration for one MCP server (`mcp-jira`, `mcp-slack` too)     |
 | `pnpm depcheck`                                    | dependency-cruiser architecture rules                                     |
+| `pnpm eval [--provider fake\|ollama]`              | run the eval suites over HTTP; JSON scorecard + table (`evals/README.md`) |
+| `pnpm eval:lock-hash`                              | hash of `evals/model-lock.json` (baselines are filed under it)            |
+| `pnpm eval:gate --base origin/main`                | the model-change gate: a lock change needs a real baseline, no regression |
 | `pnpm db:generate`                                 | generate a migration from `*.schema.ts` files                             |
 | `pnpm db:migrate`                                  | apply migrations to `DATABASE_URL`                                        |
 | `pnpm rag:ingest <dir> [--prune] [--force]`        | embed the markdown policy docs (try `infra/docs`) into the knowledge base |

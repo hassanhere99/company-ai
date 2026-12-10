@@ -35,6 +35,8 @@ export const ScorecardSchema = z.object({
    * for, but demands a real run before the next model change.
    */
   provisional: z.boolean().optional(),
+  /** Settings that differed from evals/model-lock.json in this run. A run with any is never a baseline. */
+  overrides: z.record(z.string(), z.string()).optional(),
   suites: z.array(SuiteScoreSchema),
   overall: z.object({
     total: z.number().int().nonnegative(),
