@@ -43,3 +43,63 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm depcheck
       - run: pnpm test
+
+  # The eval suites against a SCRIPTED model, through the real API, MCP servers, Postgres and Redis.
+  # This is a pipeline-regression check (identity, RBAC, cache, guardrails, tools, the runner itself).
+  # It says nothing about model quality: CI cannot run a 7B model. See docs/LAYER-8.md.
+  evals-pipeline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      EVAL_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      EVAL_REDIS_URL: redis://localhost:6379/12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run the eval suites with the scripted model (pipeline check, not model quality)
+        run: |
+          pnpm eval --provider fake --out evals-out/scorecard-fake.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scorecard-fake-pipeline
+          path: evals-out/scorecard-fake.json
+
+  # A change to evals/model-lock.json (a model, a prefix, a threshold, a prompt) must arrive with a baseline
+  # measured by a REAL model, and must not score more than the tolerance below the previous one on any suite.
+  # CI cannot produce that evidence (no GPU); it can only refuse a change that comes without it.
+  model-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Model-change gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: pnpm eval:gate --base "${BASE_SHA:-HEAD~1}"
