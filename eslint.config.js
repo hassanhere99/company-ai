@@ -27,4 +27,6 @@ export default tseslint.config(
     },
   },
   { files: ['**/*.js', '**/*.cjs'], ...tseslint.configs.disableTypeChecked },
+  // The chat page is plain browser JavaScript (no build step).
+  { files: ['apps/web/**/*.js'], languageOptions: { globals: globals.browser } },
 );

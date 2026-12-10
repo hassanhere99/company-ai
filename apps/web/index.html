@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Acme assistant</title>
+    <style>
+      body {
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 1rem;
+      }
+      h1 {
+        font-size: 1.2rem;
+      }
+      #log {
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        padding: 0.75rem;
+        height: 60vh;
+        overflow-y: auto;
+      }
+      .msg {
+        margin: 0.5rem 0;
+        white-space: pre-wrap;
+      }
+      .user {
+        text-align: right;
+        color: #134;
+      }
+      .assistant {
+        color: #111;
+      }
+      .error {
+        color: #a00;
+      }
+      form {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
+      }
+      input {
+        flex: 1;
+        padding: 0.5rem;
+        font: inherit;
+      }
+      button {
+        padding: 0.5rem 1rem;
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Acme assistant</h1>
+    <div id="log" aria-live="polite"></div>
+    <form id="form">
+      <input
+        id="input"
+        maxlength="4000"
+        placeholder="Ask something..."
+        autocomplete="off"
+        required
+      />
+      <button id="send" type="submit">Send</button>
+    </form>
+    <script src="chat.js"></script>
+  </body>
+</html>

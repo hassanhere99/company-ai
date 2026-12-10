@@ -1,0 +1,21 @@
+export { createFakeProvider, type FakeProvider, type FakeRule } from './fake.provider.js';
+export { createOllamaProvider, type OllamaProviderOptions } from './ollama.provider.js';
+export { createLlmProvider, type LlmConfig } from './llm.factory.js';
+export {
+  LLMAbortedError,
+  LLMError,
+  LLMProviderError,
+  LLMTimeoutError,
+  ModelNotPulledError,
+  OllamaUnreachableError,
+  type LLMErrorCode,
+} from './llm.errors.js';
+export type {
+  ChatChunk,
+  ChatRequest,
+  LLMProvider,
+  Msg,
+  ToolCall,
+  ToolDef,
+  Usage,
+} from './llm.types.js';

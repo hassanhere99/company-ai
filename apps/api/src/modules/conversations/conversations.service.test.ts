@@ -1,0 +1,69 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, describe, expect, it } from 'vitest';
+import { TEST_DATABASE_URL } from '../../../test/test-env.js';
+import { AppError } from '../../core/errors.js';
+import { createDb } from '../../core/db.js';
+import { createConversationsService } from './index.js';
+
+const { db, close } = createDb(TEST_DATABASE_URL);
+const service = createConversationsService({ db });
+afterAll(close);
+
+const newUser = () => `user-${randomUUID()}`;
+
+describe('conversations service (real Postgres)', () => {
+  it('creates a conversation and returns messages in the order they were appended', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    await service.append(user, conv.id, { role: 'user', content: 'first' });
+    await service.append(user, conv.id, { role: 'assistant', content: 'second' });
+    await service.append(user, conv.id, { role: 'user', content: 'third' });
+
+    const history = await service.loadHistory(user, conv.id);
+    expect(history.map((m) => [m.role, m.content])).toEqual([
+      ['user', 'first'],
+      ['assistant', 'second'],
+      ['user', 'third'],
+    ]);
+    expect(history.every((m) => m.interrupted === false)).toBe(true);
+  });
+
+  it('stores the interrupted flag', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    await service.append(user, conv.id, {
+      role: 'assistant',
+      content: 'half an ans',
+      interrupted: true,
+    });
+    expect((await service.loadHistory(user, conv.id))[0]?.interrupted).toBe(true);
+  });
+
+  it('keeps conversations separate', async () => {
+    const user = newUser();
+    const a = await service.create(user);
+    const b = await service.create(user);
+    await service.append(user, a.id, { role: 'user', content: 'in a' });
+    expect(await service.loadHistory(user, b.id)).toEqual([]);
+  });
+
+  it("answers 404 for another user's conversation, identical to a missing one", async () => {
+    const owner = newUser();
+    const intruder = newUser();
+    const conv = await service.create(owner);
+    await service.append(owner, conv.id, { role: 'user', content: 'secret' });
+
+    const foreign = await service.loadHistory(intruder, conv.id).catch((e: unknown) => e);
+    const missing = await service.loadHistory(intruder, randomUUID()).catch((e: unknown) => e);
+    for (const err of [foreign, missing]) {
+      expect(err).toBeInstanceOf(AppError);
+      expect(err).toMatchObject({ status: 404, code: 'not_found' });
+    }
+    expect((foreign as AppError).message).toBe((missing as AppError).message);
+
+    await expect(
+      service.append(intruder, conv.id, { role: 'user', content: 'injected' }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await service.loadHistory(owner, conv.id)).toHaveLength(1);
+  });
+});

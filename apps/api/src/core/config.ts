@@ -12,6 +12,16 @@ const EnvSchema = z.object({
   REDIS_URL: z
     .string({ error: 'REDIS_URL is required, e.g. redis://localhost:6379' })
     .regex(/^rediss?:\/\//, 'must start with redis:// or rediss://'),
+  LLM_PROVIDER: z.enum(['ollama', 'fake']).default('ollama'),
+  OLLAMA_URL: z.url().default('http://localhost:11434'),
+  MODEL_SMALL: z.string().min(1).default('qwen2.5:1.5b'),
+  MODEL_BIG: z.string().min(1).default('qwen2.5:7b'),
+  /** Upper bound for one model call, including streaming the answer. CPU-only laptops are slow. */
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  /** Placeholder identity until auth lands (layer 5): every request acts as this user. */
+  DEV_USER_ID: z.string().min(1).default('dev-user'),
+  /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
+  WEB_DIR: z.string().min(1).optional(),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

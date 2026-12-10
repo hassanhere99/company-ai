@@ -1,0 +1,20 @@
+# llm
+
+One interface for "something that answers", with a real and a fake implementation.
+
+- **Public API** (`index.ts`): `LLMProvider` (`chat` streams `text` / `tool_call` / `done` chunks,
+  `embed`), `createLlmProvider(config)` (picks by `LLM_PROVIDER`), `createOllamaProvider`,
+  `createFakeProvider`, the `LLMError` family, and the `Msg`, `ToolDef`, `ToolCall`, `Usage` types.
+- **OllamaProvider**: streams `/api/chat` NDJSON (lines can be split across network chunks),
+  maps `prompt_eval_count` / `eval_count` to usage, one timeout (`LLM_TIMEOUT_MS`) per request,
+  `AbortSignal` support.
+- **Errors** (messages are for operators: log them, never show them to users):
+  `OllamaUnreachableError`, `ModelNotPulledError`, `LLMTimeoutError`, `LLMAbortedError`,
+  `LLMProviderError`. Each has a `code`.
+- **FakeProvider**: first matching rule on the last user message wins, else
+  `Fake reply to: <message>`. Streams word by word. `rules[].tokenDelayMs` holds a stream open,
+  `failWith` / `failAfterTokens` script failures, `.calls` records what the model was given.
+- **Config**: `LLM_PROVIDER` (`ollama`|`fake`), `OLLAMA_URL`, `MODEL_SMALL`, `MODEL_BIG`,
+  `LLM_TIMEOUT_MS`.
+- **Depends on**: `@company-ai/contracts` (the `Usage` type). **Owns tables**: none.
+- **Test**: `pnpm test apps/api/src/modules/llm` (Ollama against a mocked `fetch`).
