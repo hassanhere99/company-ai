@@ -27,7 +27,9 @@ import {
   confirmEvents,
   doneOf,
   parseSse,
+  permissiveAuth,
   post,
+  recordingAudit,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 import { fileURLToPath } from 'node:url';
@@ -121,6 +123,8 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
           model: 'small-model',
           toolModel: 'big-model',
           tools,
+          auth: permissiveAuth,
+          audit: recordingAudit(),
           maxToolIterations,
           prompts,
           rag: { retrieve: () => Promise.resolve([]) },

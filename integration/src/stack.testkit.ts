@@ -119,6 +119,7 @@ export async function startApi(options: {
     PROMPTS_DIR: fileURLToPath(
       new URL('../../apps/api/src/modules/prompts/templates', import.meta.url),
     ),
+    RBAC_FILE: fileURLToPath(new URL('../../apps/api/src/modules/auth/rbac.yaml', import.meta.url)),
     MCP_SERVERS: JSON.stringify(options.servers),
     MCP_SERVICE_TOKEN: SERVICE_TOKEN,
     TOOL_TIMEOUT_MS: '5000',

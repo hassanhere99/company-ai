@@ -32,6 +32,7 @@ const config = loadConfig({
   AUTH_MODE: 'oidc',
   OIDC_ISSUER: idp.issuer,
   PROMPTS_DIR: fileURLToPath(new URL('./modules/prompts/templates', import.meta.url)),
+  RBAC_FILE: fileURLToPath(new URL('./modules/auth/rbac.yaml', import.meta.url)),
   WEB_DIR: webDir,
 });
 const api = createApp(config, createLogger(config));
@@ -127,6 +128,17 @@ describe('composition root', () => {
     } finally {
       await dev.close();
     }
+  });
+
+  it('refuses to start when rbac.yaml names a tool that does not exist', async () => {
+    const bad = join(webDir, 'rbac.yaml');
+    await writeFile(
+      bad,
+      'roles:\n  intern: [hr.get_salry]\n  employee: []\n  hr: []\n  admin: []\n',
+    );
+    expect(() => createApp({ ...config, RBAC_FILE: bad }, createLogger(config))).toThrow(
+      /unknown tool "hr.get_salry"/,
+    );
   });
 
   it('refuses to start when the active prompt template is missing', () => {

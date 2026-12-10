@@ -1,5 +1,6 @@
 import { SseEventSchema, type SseEvent } from '@company-ai/contracts';
 import { expect } from 'vitest';
+import type { AuditEntry } from '../audit/index.js';
 
 /** The part of a Hono app these helpers need. */
 interface Requestable {
@@ -92,4 +93,19 @@ export function confirmationOf(events: SseEvent[]) {
   const found = events.find((e) => e.event === 'confirmation_required');
   if (found?.event !== 'confirmation_required') throw new Error('no confirmation_required event');
   return found.data;
+}
+
+/** For chat tests that are not about authorization: every role may use every tool. */
+export const permissiveAuth = { canUse: () => true };
+
+/** An audit sink that keeps what it was given, so a test can read it without a database. */
+export function recordingAudit() {
+  const entries: AuditEntry[] = [];
+  return {
+    entries,
+    record(entry: AuditEntry): Promise<void> {
+      entries.push(entry);
+      return Promise.resolve();
+    },
+  };
 }

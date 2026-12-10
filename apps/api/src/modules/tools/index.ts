@@ -14,3 +14,4 @@ export type {
   ToolRunContext,
   ToolsService,
 } from './tools.types.js';
+export type { McpConnector, RemoteResult, RemoteTool } from './tools.client.js';

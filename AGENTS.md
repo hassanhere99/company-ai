@@ -63,6 +63,7 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.             | `conversations`, `messages` |
 | `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                  | none                        |
 | `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.           | none                        |
+| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.              | none                        |
 | `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
 | `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
 | `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).   | `audit_log`                 |

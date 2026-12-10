@@ -37,6 +37,8 @@ export function summarize(
       return 'The assistant asked for a tool that does not exist.';
     case 'invalid_arguments':
       return 'The assistant sent invalid arguments.';
+    case 'forbidden':
+      return 'You are not allowed to use this tool.';
     case 'timeout':
       return 'The tool took too long to answer.';
     case 'unavailable':

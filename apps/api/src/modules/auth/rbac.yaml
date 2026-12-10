@@ -1,0 +1,39 @@
+# Which MCP tools the model is SHOWN, per role (roles come from the verified token).
+#
+# This file is least privilege and UX: a model that is never offered `hr.get_salary` for an intern
+# cannot be talked into calling it, and does not waste turns on tools that would be refused. It is
+# NOT the security boundary. Each MCP server verifies the caller's token and enforces its own policy
+# again (docs/LAYER-5.md, "Defence in depth"). A user with several roles gets the union.
+#
+# Startup fails if a tool or role below is unknown, or if a role of the system is missing here.
+roles:
+  intern:
+    - hr.get_leave_balance
+    - hr.apply_leave
+    - hr.get_my_salary
+    - jira.create_ticket
+    - jira.list_my_tickets
+    - slack.post_message
+  employee:
+    - hr.get_leave_balance
+    - hr.apply_leave
+    - hr.get_my_salary
+    - jira.create_ticket
+    - jira.list_my_tickets
+    - slack.post_message
+  hr:
+    - hr.get_leave_balance
+    - hr.apply_leave
+    - hr.get_my_salary
+    - hr.get_salary
+    - jira.create_ticket
+    - jira.list_my_tickets
+    - slack.post_message
+  admin:
+    - hr.get_leave_balance
+    - hr.apply_leave
+    - hr.get_my_salary
+    - hr.get_salary
+    - jira.create_ticket
+    - jira.list_my_tickets
+    - slack.post_message

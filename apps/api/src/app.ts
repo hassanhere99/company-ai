@@ -7,6 +7,8 @@ import { createDb, type Db } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
+import { createAuditService } from './modules/audit/index.js';
+import { createAuthService } from './modules/auth/index.js';
 import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
@@ -126,6 +128,9 @@ export function createApp(
     optional: ['mcp'],
   });
 
+  // Reads and validates rbac.yaml now: an unknown tool or role stops startup.
+  const auth = createAuthService({ rbacFile: resolve(config.RBAC_FILE) });
+  const audit = createAuditService({ db, logger });
   const conversations = createConversationsService({ db });
   const llm = overrides.llm ?? createLlmProvider(config);
   const rag = createRag(db, llm, config);
@@ -140,6 +145,8 @@ export function createApp(
     model: config.MODEL_SMALL,
     toolModel: config.MODEL_BIG,
     tools,
+    auth,
+    audit,
     maxToolIterations: config.TOOL_MAX_ITERATIONS,
     prompts,
     rag,

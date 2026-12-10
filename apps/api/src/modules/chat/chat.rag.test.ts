@@ -17,7 +17,15 @@ import {
 } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
 import { createRagService, type RagService } from '../rag/index.js';
-import { answerOf, chatEvents, doneOf, parseSse, post } from './chat.testkit.js';
+import {
+  answerOf,
+  chatEvents,
+  doneOf,
+  parseSse,
+  post,
+  permissiveAuth,
+  recordingAudit,
+} from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
 // The rag tables are shared with rag.service.test.ts; test files run one after the other.
@@ -77,6 +85,8 @@ function build(
         conversations,
         model: 'test-model',
         toolModel: 'test-model-big',
+        auth: permissiveAuth,
+        audit: recordingAudit(),
         maxToolIterations: 5,
         prompts,
         rag: options.rag ?? createRagService({ db, llm, config: ragConfig }),

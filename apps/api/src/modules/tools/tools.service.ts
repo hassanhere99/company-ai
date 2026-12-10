@@ -188,10 +188,22 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
       }));
     },
 
-    prepare(call) {
+    prepare(call, canUse = () => true) {
       const tool = findTool(call.name);
+      if (tool && !canUse(tool.name)) {
+        return {
+          ready: false,
+          outcome: outcome(
+            'forbidden',
+            `You are not allowed to use ${wire(tool)}: it is not permitted for this user's role. ` +
+              'Do not try again or look for a way around it; tell the user they do not have access to that.',
+          ),
+        };
+      }
       if (!tool) {
-        const names = allTools().map((t) => toWireToolName(t.name));
+        const names = allTools()
+          .filter((t) => canUse(t.name))
+          .map((t) => toWireToolName(t.name));
         return {
           ready: false,
           outcome: outcome(

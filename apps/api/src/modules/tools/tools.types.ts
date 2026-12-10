@@ -18,7 +18,13 @@ export interface RegisteredTool {
 }
 
 export type ToolFailure =
-  'unknown_tool' | 'invalid_arguments' | 'timeout' | 'tool_error' | 'unavailable';
+  | 'unknown_tool'
+  | 'invalid_arguments'
+  /** Not allowed: the caller's role does not permit the tool. */
+  | 'forbidden'
+  | 'timeout'
+  | 'tool_error'
+  | 'unavailable';
 
 /** What came back from running (or refusing to run) one tool call. Never thrown: always a value. */
 export interface ToolOutcome {
@@ -56,8 +62,16 @@ export interface ToolsService {
   stop(): void;
   /** The tools to offer the model. Empty when no server is up. */
   definitions(): ToolDef[];
-  /** Look the tool up and check the arguments against its schema, without calling anything. */
-  prepare(call: { name: string; arguments: Record<string, unknown> }): Prepared;
+  /**
+   * Look the tool up and check the arguments against its schema, without calling anything.
+   * `canUse` says whether this user may use a tool (the role filter of `auth`); a tool they may not
+   * use comes back as a `forbidden` outcome, and tools they may not use are not listed in the "no such
+   * tool" message either. Without it every tool is allowed: `tools` knows no roles, `chat` supplies it.
+   */
+  prepare(
+    call: { name: string; arguments: Record<string, unknown> },
+    canUse?: (toolName: string) => boolean,
+  ): Prepared;
   /** Call a prepared tool with a timeout. Failures come back as an outcome. */
   run(
     tool: RegisteredTool,

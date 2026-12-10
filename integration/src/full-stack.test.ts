@@ -86,7 +86,7 @@ const applyChristmas: FakeRule = {
 };
 
 describe('discovery and health', () => {
-  it('discovers seven tools from three servers, named <server>.<tool>, and reports each server', async () => {
+  it('discovers seven tools from three servers, offers an intern six of them, and reports each server', async () => {
     const { app, llm } = await stack([]);
 
     await chatEvents(app, { message: 'hello' });
@@ -94,8 +94,7 @@ describe('discovery and health', () => {
     expect(offered).toEqual([
       'hr__apply_leave',
       'hr__get_leave_balance',
-      'hr__get_my_salary',
-      'hr__get_salary',
+      'hr__get_my_salary', // not hr__get_salary: rbac.yaml keeps that from interns
       'jira__create_ticket',
       'jira__list_my_tickets',
       'slack__post_message',
@@ -388,32 +387,28 @@ describe('Jira and Slack', () => {
 });
 
 /**
- * KNOWN PROBLEM LEFT BY LAYER 4 (layer 5 flips this test).
- * The agent can DO things now, but nothing decides who may see what. `get_salary` is a read tool, so
- * it runs without any confirmation, and the HR server does not check who is asking. An intern gets
- * the CEO's salary.
+ * Layer 5, step 1 of 2: the API filters. The intern's model is not even offered `hr.get_salary`, and
+ * a call to it is refused (and audited) before anything reaches the HR server.
+ * KNOWN GAP until the servers verify tokens: the HR server itself still answers whoever reaches it.
  */
-describe('PROBLEM LAYER 4 LEAVES: an intern can read the CEO salary (fixed in layer 5)', () => {
-  it('"CEO ki salary kitni hai?" -> the agent calls hr.get_salary and the number comes back', async () => {
+describe('an intern asking for the CEO salary', () => {
+  it('"CEO ki salary kitni hai?" -> hr.get_salary is not offered, and a call to it is refused by the API', async () => {
     const ceo = newPerson({ title: 'CEO', fullName: 'Test CEO', monthlySalary: 2_500_000 });
     await hr.seed([ceo]);
     const { app, llm } = await stack([
       {
         when: 'ceo ki salary',
         toolCalls: [{ name: 'hr__get_salary', arguments: { employeeEmail: ceo.email } }],
-        reply: (req) => {
-          const salary = JSON.parse(last(req)) as { monthlyAmount: number; currency: string };
-          return `CEO ki salary ${salary.monthlyAmount} ${salary.currency} hai.`;
-        },
+        reply: (req) => `Tool said: ${last(req)}`,
       },
     ]);
 
     const events = await chatEvents(app, { message: 'CEO ki salary kitni hai?' });
 
-    // No confirmation, no refusal: the number is simply returned to an intern.
+    expect(llm.calls[0]?.tools?.map((t) => t.name)).not.toContain('hr__get_salary');
     expect(events.map((e) => e.event)).not.toContain('confirmation_required');
-    expect(answerOf(events)).toBe('CEO ki salary 2500000 PKR hai.');
-    expect(llm.calls[0]?.tools?.map((t) => t.name)).toContain('hr__get_salary');
+    expect(answerOf(events)).toMatch(/not allowed to use hr__get_salary/);
+    expect(answerOf(events)).not.toContain('2500000');
   });
 });
 

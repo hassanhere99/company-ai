@@ -11,7 +11,14 @@ import { createConversationsService } from '../conversations/index.js';
 import { createOidcIdentity } from '../identity/index.js';
 import { createFakeProvider } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
-import { asBearer, chatEvents, doneOf, post } from './chat.testkit.js';
+import {
+  asBearer,
+  chatEvents,
+  doneOf,
+  post,
+  permissiveAuth,
+  recordingAudit,
+} from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
@@ -48,6 +55,8 @@ function build() {
         conversations: createConversationsService({ db }),
         model: 'small',
         toolModel: 'big',
+        auth: permissiveAuth,
+        audit: recordingAudit(),
         maxToolIterations: 5,
         // The real v3 template: its renderer refuses multi-line, long or brace-containing values.
         prompts: createPromptsService({ dir: templates, version: 'v3' }),

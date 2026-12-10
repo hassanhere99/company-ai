@@ -151,6 +151,8 @@ const EnvSchema = z
     TOOL_CONFIRM_TTL_SECONDS: z.coerce.number().int().min(1).default(300),
     /** Wait between attempts to reach an MCP server that was down. */
     MCP_DISCOVERY_RETRY_MS: z.coerce.number().int().min(100).default(15_000),
+    /** Which tools each role is shown to the model; validated at startup. Relative to apps/api. */
+    RBAC_FILE: z.string().min(1).default('src/modules/auth/rbac.yaml'),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
     WEB_DIR: z.string().min(1).optional(),
   })

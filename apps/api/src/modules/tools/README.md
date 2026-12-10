@@ -9,8 +9,9 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
     still starts) and retry the down ones in the background every `retryMs`.
   - `definitions()`: tools for the model, named `<server>.<tool>` (`hr.apply_leave`). The
     `idempotencyKey` argument is hidden from the model; the API adds it.
-  - `prepare(call)`: finds the tool and validates the arguments with the zod schema from
-    `@company-ai/contracts`, before any request. A bad call becomes an outcome, not an exception.
+  - `prepare(call, canUse?)`: finds the tool and validates the arguments with the zod schema from
+    `@company-ai/contracts`, before any request. A bad call becomes an outcome, not an exception; a
+    tool `canUse` refuses is a `forbidden` outcome (and is not listed in "no such tool" messages).
   - `run(tool, args, { userEmail, idempotencyKey?, signal? })`: calls the server (Streamable HTTP via
     `@modelcontextprotocol/sdk`) with a timeout (`TOOL_TIMEOUT_MS`). Always returns a `ToolOutcome`:
     `content` for the model (cut to `TOOL_OUTPUT_MAX_CHARS` with a marker), `summary` for the client

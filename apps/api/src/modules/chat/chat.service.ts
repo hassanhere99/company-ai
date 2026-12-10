@@ -1,6 +1,8 @@
-import type { ChatRequest, SseEvent } from '@company-ai/contracts';
+import type { ChatRequest, Role, SseEvent } from '@company-ai/contracts';
 import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
+import type { AuditService } from '../audit/index.js';
+import type { AuthService } from '../auth/index.js';
 import type { ConversationsService, StoredMessage } from '../conversations/index.js';
 import { LLMAbortedError, type LLMProvider, type Msg } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
@@ -22,6 +24,10 @@ export interface ChatServiceDeps {
   toolModel: string;
   /** The MCP tools. Optional: without it (or with no server up) the chat is a plain Q&A. */
   tools?: ToolsService;
+  /** Which tools each role is shown (`rbac.yaml`). */
+  auth: Pick<AuthService, 'canUse'>;
+  /** Where every tool-call decision is recorded. */
+  audit: Pick<AuditService, 'record'>;
   /** Most model calls one question may use while it keeps asking for tools. */
   maxToolIterations: number;
   prompts: PromptsService;
@@ -50,8 +56,10 @@ export interface ChatService {
     userId: string;
     /** Shown to the model in the system prompt. */
     userName: string;
-    /** Decides which documents may be retrieved for this user. */
-    roles: string[];
+    /** From this request's token. Decide which documents are retrieved and which tools are offered. */
+    roles: Role[];
+    /** The HTTP request id, recorded with every tool decision. */
+    requestId: string;
     /** Whom tool calls act for (sent to the MCP servers as `X-User-Email`; layer-4 placeholder). */
     userEmail: string;
     request: ChatRequest;
@@ -69,6 +77,9 @@ export interface ChatService {
   confirm(input: {
     userId: string;
     userEmail: string;
+    /** From the CONFIRMING request's token, not from when the action was proposed. */
+    roles: Role[];
+    requestId: string;
     actionId: string;
     approve: boolean;
     signal: AbortSignal;
@@ -92,6 +103,8 @@ export function createChatService({
   model,
   toolModel,
   tools,
+  auth,
+  audit,
   maxToolIterations,
   prompts,
   rag,
@@ -140,6 +153,8 @@ export function createChatService({
   const loopDeps = (input: {
     userId: string;
     userEmail: string;
+    roles: Role[];
+    requestId: string;
     conversationId: string;
     signal: AbortSignal;
     logger: Logger;
@@ -150,11 +165,13 @@ export function createChatService({
     toolModel,
     model,
     maxIterations: maxToolIterations,
+    auth,
+    audit,
     ...input,
   });
 
   return {
-    async start({ userId, userName, userEmail, roles, request, signal, logger }) {
+    async start({ userId, userName, userEmail, roles, requestId, request, signal, logger }) {
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
       const history = request.conversationId
         ? await conversations.loadHistory(userId, conversationId)
@@ -212,7 +229,7 @@ export function createChatService({
           };
         }
         yield* runToolLoop(
-          loopDeps({ userId, userEmail, conversationId, signal, logger }),
+          loopDeps({ userId, userEmail, roles, requestId, conversationId, signal, logger }),
           {
             transcript: fitted.messages,
             iteration: 0,
@@ -235,7 +252,7 @@ export function createChatService({
       };
     },
 
-    async confirm({ userId, userEmail, actionId, approve, signal, logger }) {
+    async confirm({ userId, userEmail, roles, requestId, actionId, approve, signal, logger }) {
       if (!tools) throw AppError.notFound('Action not found');
       const consumed = await tools.pending.consume(actionId, userId);
       if (consumed.status === 'already_used') {
@@ -260,7 +277,7 @@ export function createChatService({
         events: guarded(
           (progress) =>
             runToolLoop(
-              loopDeps({ userId, userEmail, conversationId, signal, logger }),
+              loopDeps({ userId, userEmail, roles, requestId, conversationId, signal, logger }),
               {
                 transcript: state.data.transcript,
                 iteration: state.data.iteration,

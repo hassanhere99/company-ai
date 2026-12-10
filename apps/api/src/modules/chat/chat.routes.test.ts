@@ -25,7 +25,15 @@ import { estimateTokens } from '../../core/tokens.js';
 import { formatContextBlock } from '../rag/index.js';
 import { createPromptsService, type PromptsService } from '../prompts/index.js';
 import { createChatRoutes, createChatService } from './index.js';
-import { answerOf, chatEvents, doneOf, parseSse, post } from './chat.testkit.js';
+import {
+  answerOf,
+  chatEvents,
+  doneOf,
+  parseSse,
+  post,
+  permissiveAuth,
+  recordingAudit,
+} from './chat.testkit.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
 const conversations = createConversationsService({ db });
@@ -59,6 +67,8 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
         conversations,
         model: 'test-model',
         toolModel: 'test-model-big',
+        auth: permissiveAuth,
+        audit: recordingAudit(),
         maxToolIterations: 5,
         prompts: options.prompts ?? realPrompts,
         rag: { retrieve: () => Promise.resolve([]) }, // retrieval has its own tests in chat.rag.test.ts
