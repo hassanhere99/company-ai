@@ -17,7 +17,7 @@ export function registerTicketTools(
       inputSchema: CreateTicketInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    (input) => runTool(() => service.create(caller, input), onUnexpected),
+    (input) => runTool('create_ticket', () => service.create(caller, input), onUnexpected),
   );
 
   mcp.registerTool(
@@ -27,6 +27,6 @@ export function registerTicketTools(
       inputSchema: ListMyTicketsArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.listMine(caller), onUnexpected),
+    () => runTool('list_my_tickets', () => service.listMine(caller), onUnexpected),
   );
 }

@@ -31,3 +31,4 @@ their own `drizzle/` migrations and history table (`hr.__drizzle_migrations`).
 - **Run**: `pnpm dev` starts it with the API. It runs its own migrations at startup.
   Change a schema: `pnpm --filter @company-ai/mcp-hr db:generate`.
 - **Test**: `pnpm test apps/mcp-hr` (real Postgres; the real MCP client over real HTTP).
+- **Tracing** (layer 8): the server continues the caller's trace from the `traceparent` header (the API puts it on every tool call): spans `mcp.request`, `auth`, `mcp.tool <name>` (with `policy.decision` allowed/denied) and `db.query` (SQL verb only, no text or values). `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_CAPTURE_CONTENT` as in `.env.example`.

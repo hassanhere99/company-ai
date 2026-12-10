@@ -8,6 +8,7 @@ import { createJiraApp } from '@company-ai/mcp-jira';
 import { createDb, createLogger as createMcpLogger, listen } from '@company-ai/mcp-kit';
 import { createSlackApp } from '@company-ai/mcp-slack';
 import { startTestIssuer, TEST_API_CLIENT_SECRET, type TestIssuer } from '@company-ai/oidc/testkit';
+import type { Tracer } from '@company-ai/telemetry';
 import type { Hono } from 'hono';
 import type { Server } from 'node:http';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../test/env.js';
@@ -63,8 +64,11 @@ const slackConfig = (idp: TestIssuer) => ({
 });
 
 /** The real HR MCP server, on a random (or given) port. `seed` adds people to its database. */
-export async function startHr(idp: TestIssuer, port = 0) {
-  const hr = createHrApp(hrConfig(idp), mcpLogger, { now: () => TODAY });
+export async function startHr(idp: TestIssuer, port = 0, tracer?: Tracer) {
+  const hr = createHrApp(hrConfig(idp), mcpLogger, {
+    now: () => TODAY,
+    ...(tracer ? { tracer } : {}),
+  });
   const running = await serve(hr.app, port);
   return {
     ...running,
@@ -76,8 +80,8 @@ export async function startHr(idp: TestIssuer, port = 0) {
   };
 }
 
-export async function startJira(idp: TestIssuer) {
-  const jira = createJiraApp(jiraConfig(idp), mcpLogger);
+export async function startJira(idp: TestIssuer, tracer?: Tracer) {
+  const jira = createJiraApp(jiraConfig(idp), mcpLogger, tracer ? { tracer } : {});
   const running = await serve(jira.app);
   return {
     ...running,
@@ -88,8 +92,8 @@ export async function startJira(idp: TestIssuer) {
   };
 }
 
-export async function startSlack(idp: TestIssuer) {
-  const slack = createSlackApp(slackConfig(idp), mcpLogger);
+export async function startSlack(idp: TestIssuer, tracer?: Tracer) {
+  const slack = createSlackApp(slackConfig(idp), mcpLogger, tracer ? { tracer } : {});
   const running = await serve(slack.app);
   return {
     ...running,
@@ -126,6 +130,8 @@ export async function startApi(options: {
   servers: { name: string; url: string }[];
   /** Seconds a human has to approve. */
   confirmTtlSeconds?: number;
+  /** Tracing for the API (default: none). Give the MCP servers a tracer of the same in-memory exporter to see one trace. */
+  tracer?: Tracer;
   /** Extra configuration, e.g. RAG_MIN_SCORE (the fake embedder scores lower than a real model). */
   env?: Record<string, string>;
 }) {
@@ -149,7 +155,10 @@ export async function startApi(options: {
     CACHE_ENABLED: 'off', // these tests count model calls: the cache has its own tests (chat.cache.test.ts)
     ...options.env,
   });
-  const api = createApp(config, createLogger(config), { llm: options.llm });
+  const api = createApp(config, createLogger(config), {
+    llm: options.llm,
+    ...(options.tracer ? { tracer: options.tracer } : {}),
+  });
   await api.start();
 
   /** The app as one person's browser would call it: every request carries their API token. */

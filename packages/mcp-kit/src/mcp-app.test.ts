@@ -44,6 +44,7 @@ beforeAll(async () => {
         { description: 'Always fails', inputSchema: z.object({ kind: z.enum(['rule', 'bug']) }) },
         ({ kind }) =>
           runTool(
+            'fail',
             () =>
               Promise.reject(
                 kind === 'rule'

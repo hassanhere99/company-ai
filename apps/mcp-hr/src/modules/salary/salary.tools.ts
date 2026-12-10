@@ -16,7 +16,8 @@ export function registerSalaryTools(
       inputSchema: GetSalaryArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    ({ employeeEmail }) => runTool(() => service.get(caller, employeeEmail), onUnexpected),
+    ({ employeeEmail }) =>
+      runTool('get_salary', () => service.get(caller, employeeEmail), onUnexpected),
   );
 
   mcp.registerTool(
@@ -26,6 +27,6 @@ export function registerSalaryTools(
       inputSchema: GetMySalaryArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.getMine(caller), onUnexpected),
+    () => runTool('get_my_salary', () => service.getMine(caller), onUnexpected),
   );
 }

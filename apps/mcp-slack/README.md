@@ -14,3 +14,4 @@ in `slack.messages`, in the Postgres schema **`slack`** with its own `drizzle/` 
   `#general`; only hr and admin may post to `#announcements` (`forbidden`).
 - **Config**: `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL?`, `MCP_SLACK_AUDIENCE`, `MCP_SLACK_PORT` (3103). Migrates itself at startup.
 - **Test**: `pnpm test apps/mcp-slack`.
+- **Tracing** (layer 8): the server continues the caller's trace from the `traceparent` header (the API puts it on every tool call): spans `mcp.request`, `auth`, `mcp.tool <name>` (with `policy.decision` allowed/denied) and `db.query` (SQL verb only, no text or values). `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_CAPTURE_CONTENT` as in `.env.example`.

@@ -15,6 +15,7 @@
     "@company-ai/contracts": "workspace:*",
     "@company-ai/mcp-kit": "workspace:*",
     "@company-ai/oidc": "workspace:*",
+    "@company-ai/telemetry": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"

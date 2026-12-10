@@ -1,3 +1,4 @@
+import { telemetryEnvShape, telemetryProblems } from '@company-ai/telemetry';
 import { z } from 'zod';
 
 const EnvSchema = z
@@ -21,6 +22,13 @@ const EnvSchema = z
     MCP_HR_AUDIENCE: z.string().min(1).default('mcp-hr'),
     /** Insert the demo employees at startup (safe to repeat). Default: on, except in production. */
     SEED_DEMO_DATA: z.enum(['true', 'false']).optional(),
+    /** Tracing: OTEL_ENABLED, OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_CAPTURE_CONTENT (see @company-ai/telemetry). */
+    ...telemetryEnvShape,
+  })
+  .superRefine((env, ctx) => {
+    for (const message of telemetryProblems(env)) {
+      ctx.addIssue({ code: 'custom', path: ['OTEL_CAPTURE_CONTENT'], message });
+    }
   })
   .transform((env) => ({
     ...env,

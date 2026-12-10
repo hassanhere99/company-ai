@@ -138,7 +138,9 @@ export function createApp(
 ) {
   // First, so a refused configuration (dev auth in production) opens no connections.
   const identity = createIdentity(config, logger);
+  // A tracer handed in by a test belongs to the test: only a tracer made here is shut down here.
   const tracer = overrides.tracer ?? createApiTracer(config);
+  const ownsTracer = overrides.tracer === undefined;
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = createRedis(config.REDIS_URL);
   // Without an error listener ioredis would crash the process on connection errors.
@@ -285,9 +287,11 @@ export function createApp(
       if (sweeper) clearInterval(sweeper);
       tools?.stop();
       // Last spans out before the process goes: the batch exporter holds up to a few seconds of them.
-      await tracer
-        .shutdown()
-        .catch((err: unknown) => logger.warn({ err }, 'tracer shutdown failed'));
+      if (ownsTracer) {
+        await tracer
+          .shutdown()
+          .catch((err: unknown) => logger.warn({ err }, 'tracer shutdown failed'));
+      }
       redis.disconnect();
       await closeDb();
     },

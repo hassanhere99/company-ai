@@ -1,10 +1,12 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { traceClient } from './tracing.js';
 
 export function createDb(url: string) {
   const client = postgres(url, { max: 5, onnotice: () => undefined });
-  return { db: drizzle(client), close: () => client.end({ timeout: 5 }) };
+  // Statements run while serving a traced MCP request become `db.query` spans (see tracing.ts).
+  return { db: drizzle(traceClient(client)), close: () => client.end({ timeout: 5 }) };
 }
 
 /** One lock for every migration run in this database (the API's too), so they take turns. */
