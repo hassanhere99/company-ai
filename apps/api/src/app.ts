@@ -26,6 +26,7 @@ import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
 import { createToolsService } from './modules/tools/index.js';
+import { createUsageRoutes, createUsageService } from './modules/usage/index.js';
 
 /**
  * The injection checks. The optional LLM classifier is the configured small model; the heuristics
@@ -184,6 +185,7 @@ export function createApp(
   // Reads and validates rbac.yaml now: an unknown tool or role stops startup.
   const auth = createAuthService({ rbacFile: resolve(config.RBAC_FILE) });
   const audit = createAuditService({ db, logger });
+  const usage = createUsageService({ db, logger });
   const conversations = createConversationsService({ db });
   const llm = overrides.llm ?? createLlmProvider(config);
   const guardrails = createGuardrails(llm, config, logger);
@@ -213,6 +215,9 @@ export function createApp(
   app.route('/health', createHealthRoutes(health));
   app.use('/chat/*', identity);
   app.route('/chat', createChatRoutes(chat));
+  // Who spent what. The route itself refuses anyone who is not an admin.
+  app.use('/admin/*', identity);
+  app.route('/admin/usage', createUsageRoutes(usage));
   // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
   if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
 
