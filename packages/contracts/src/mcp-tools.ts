@@ -55,6 +55,9 @@ export const GetSalaryArgsSchema = z.object({
   employeeEmail: z.email().describe('Work email of the employee, e.g. sara.khan@acme.test'),
 });
 
+/** Your own salary: no arguments, because the server knows who you are from your token. */
+export const GetMySalaryArgsSchema = z.object({});
+
 // ---- Jira ----
 
 export const CreateTicketArgsSchema = z.object({
@@ -91,6 +94,7 @@ export const MCP_TOOL_ARGS = {
   'hr.get_leave_balance': GetLeaveBalanceArgsSchema,
   'hr.apply_leave': ApplyLeaveArgsSchema,
   'hr.get_salary': GetSalaryArgsSchema,
+  'hr.get_my_salary': GetMySalaryArgsSchema,
   'jira.create_ticket': CreateTicketArgsSchema,
   'jira.list_my_tickets': ListMyTicketsArgsSchema,
   'slack.post_message': PostMessageArgsSchema,

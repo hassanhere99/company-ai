@@ -46,17 +46,23 @@ async function call(email: string | undefined, name: string, args: Record<string
 }
 
 describe('hr MCP server', () => {
-  it('lists its three tools, marking the two readers read-only', async () => {
+  it('lists its four tools, marking the three readers read-only', async () => {
     const client = await as(undefined);
     const { tools } = await client.listTools();
     await client.close();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'apply_leave',
       'get_leave_balance',
+      'get_my_salary',
       'get_salary',
     ]);
     const readOnly = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
-    expect(readOnly).toEqual({ apply_leave: false, get_leave_balance: true, get_salary: true });
+    expect(readOnly).toEqual({
+      apply_leave: false,
+      get_leave_balance: true,
+      get_my_salary: true,
+      get_salary: true,
+    });
     const apply = tools.find((t) => t.name === 'apply_leave');
     expect(apply?.inputSchema.required).toEqual(
       expect.arrayContaining(['startDate', 'endDate', 'type', 'reason', 'idempotencyKey']),
@@ -117,6 +123,14 @@ describe('hr MCP server', () => {
     });
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/startDate/);
+  });
+
+  it('get_my_salary answers for the caller, with no arguments', async () => {
+    const result = await call(intern.email, 'get_my_salary', {});
+    expect(JSON.parse(result.text)).toMatchObject({
+      employeeEmail: intern.email,
+      monthlyAmount: 50_000,
+    });
   });
 
   it('KNOWN GAP (fixed in layer 5): get_salary does not ask who is calling, so an intern reads the CEO salary', async () => {

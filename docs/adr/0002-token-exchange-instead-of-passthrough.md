@@ -53,3 +53,12 @@ servers cannot tell "this was meant for me" from "this was meant for someone els
 `packages/oidc` holds what the API and the MCP servers share (verification, known roles, the test issuer).
 Copying `jose` configuration into four places would break rule 4, and algorithm allow-lists are the kind of
 code that must not drift apart.
+
+## A tool for "my salary"
+
+`hr.get_salary` takes any employee's email and, since layer 5, only HR and admins may use it. Letting
+an intern ask for their own pay needs a different tool, so the model is never offered a powerful tool
+that the policy then has to refuse most of the time. `hr.get_my_salary` has no arguments: the server
+knows the caller from the token, so there is nothing to mistype and nothing to forge. Both tools
+still enforce the rule in the HR server ("HR/admin, or your own salary"); the API's `rbac.yaml` only
+decides which one the model is shown.

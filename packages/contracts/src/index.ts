@@ -24,6 +24,7 @@ export {
   CreateTicketArgsSchema,
   CreateTicketInputSchema,
   GetLeaveBalanceArgsSchema,
+  GetMySalaryArgsSchema,
   GetSalaryArgsSchema,
   IdempotencyKeySchema,
   IsoDateSchema,

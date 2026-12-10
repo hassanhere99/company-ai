@@ -86,7 +86,7 @@ const applyChristmas: FakeRule = {
 };
 
 describe('discovery and health', () => {
-  it('discovers six tools from three servers, named <server>.<tool>, and reports each server', async () => {
+  it('discovers seven tools from three servers, named <server>.<tool>, and reports each server', async () => {
     const { app, llm } = await stack([]);
 
     await chatEvents(app, { message: 'hello' });
@@ -94,6 +94,7 @@ describe('discovery and health', () => {
     expect(offered).toEqual([
       'hr__apply_leave',
       'hr__get_leave_balance',
+      'hr__get_my_salary',
       'hr__get_salary',
       'jira__create_ticket',
       'jira__list_my_tickets',
@@ -109,7 +110,7 @@ describe('discovery and health', () => {
         mcp: {
           ok: true,
           detail: {
-            hr: { ok: true, tools: 3 },
+            hr: { ok: true, tools: 4 },
             jira: { ok: true, tools: 2 },
             slack: { ok: true, tools: 1 },
           },

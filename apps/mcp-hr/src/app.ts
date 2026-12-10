@@ -29,7 +29,7 @@ export function createHrApp(
     buildServer(caller) {
       const mcp = new McpServer({ name: 'acme-hr', version: '0.1.0' });
       registerLeaveTools(mcp, { service: leave, caller, logger });
-      registerSalaryTools(mcp, { service: salary, logger });
+      registerSalaryTools(mcp, { service: salary, caller, logger });
       return mcp;
     },
   });

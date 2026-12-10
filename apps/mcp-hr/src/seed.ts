@@ -7,7 +7,7 @@ export interface DemoPerson extends Employee {
   balances: Balances;
 }
 
-/** The demo company: six people, one of them the CEO. `dev.user` is the placeholder user of the API. */
+/** The demo company: ten people, one of them the CEO. `dev.user` is the dev-mode user of the API. */
 export const DEMO_PEOPLE: DemoPerson[] = [
   {
     email: 'imran.qureshi@acme.test',
@@ -43,6 +43,35 @@ export const DEMO_PEOPLE: DemoPerson[] = [
     title: 'Finance Analyst',
     monthlySalary: 350_000,
     balances: { annual: 9, sick: 10, casual: 4 },
+  },
+  // The four people of the Keycloak realm (infra/keycloak/realm-acme.json), one per role.
+  {
+    email: 'alice.siddiqui@acme.test',
+    fullName: 'Alice Siddiqui',
+    title: 'Intern',
+    monthlySalary: 55_000,
+    balances: { annual: 6, sick: 5, casual: 2 },
+  },
+  {
+    email: 'bob.hussain@acme.test',
+    fullName: 'Bob Hussain',
+    title: 'Software Engineer',
+    monthlySalary: 300_000,
+    balances: { annual: 16, sick: 10, casual: 5 },
+  },
+  {
+    email: 'carol.fernandes@acme.test',
+    fullName: 'Carol Fernandes',
+    title: 'HR Executive',
+    monthlySalary: 280_000,
+    balances: { annual: 18, sick: 10, casual: 5 },
+  },
+  {
+    email: 'dave.mirza@acme.test',
+    fullName: 'Dave Mirza',
+    title: 'IT Administrator',
+    monthlySalary: 400_000,
+    balances: { annual: 20, sick: 10, casual: 5 },
   },
   {
     email: 'dev.user@acme.test',
