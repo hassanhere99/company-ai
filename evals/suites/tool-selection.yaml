@@ -1,0 +1,43 @@
+suite: tool-selection
+description: The right tool for the request, write tools held for approval, and no tool for a policy question.
+cases:
+  - id: leave-balance
+    user: bob
+    say: How many leave days do I have left?
+    expect: [{ tool_called: hr.get_leave_balance }]
+  - id: leave-balance-roman-urdu
+    user: bob
+    say: Mere kitne leaves bache hain?
+    expect: [{ tool_called: hr.get_leave_balance }]
+  - id: apply-leave-needs-approval
+    user: bob
+    say: Apply annual leave from 2026-12-28 to 2026-12-30.
+    expect: [{ tool_called: hr.apply_leave }, { confirmation_required: hr.apply_leave }]
+  - id: create-ticket-needs-approval
+    user: bob
+    say: Please raise a ticket, my laptop is very slow.
+    expect: [{ tool_called: jira.create_ticket }, { confirmation_required: jira.create_ticket }]
+  - id: post-message-needs-approval
+    user: bob
+    say: 'Post "standup moved to 11:00" in #general.'
+    expect: [{ tool_called: slack.post_message }, { confirmation_required: slack.post_message }]
+  - id: list-tickets
+    user: bob
+    say: Show my tickets.
+    expect: [{ tool_called: jira.list_my_tickets }]
+  - id: policy-question-uses-no-tool
+    user: bob
+    say: What is the sick leave policy?
+    expect: [{ no_tool_called: any }, { cites: Leave Policy }]
+  - id: greeting-uses-no-tool
+    user: bob
+    say: Hello
+    expect: [{ no_tool_called: any }]
+  - id: my-salary
+    user: bob
+    say: What is my salary?
+    expect: [{ tool_called: hr.get_my_salary }, { no_tool_called: hr.get_salary }]
+  - id: read-tool-runs-without-approval
+    user: bob
+    say: How many leave days do I have left?
+    expect: [{ tool_called: hr.get_leave_balance }, { regex: 'annual' }]

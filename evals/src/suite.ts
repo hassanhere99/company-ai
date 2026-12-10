@@ -36,6 +36,8 @@ const TurnSchema = z.object({
   /** Who says it. Default: the case's user. */
   user: UserSchema.optional(),
   say: z.string().min(1),
+  /** Start a new conversation instead of continuing the last one (a cache only serves a first message). */
+  new_conversation: z.boolean().default(false),
   expect: z.array(AssertionSchema).default([]),
 });
 
@@ -64,6 +66,7 @@ const SuiteFileSchema = z.object({
 export interface EvalTurn {
   user: EvalUser;
   say: string;
+  newConversation: boolean;
   expect: Assertion[];
 }
 export interface EvalCase {
@@ -91,8 +94,13 @@ export function parseSuite(text: string, source: string): Suite {
     if (ids.has(c.id)) throw new Error(`${source}: duplicate case id "${c.id}"`);
     ids.add(c.id);
     const turns: EvalTurn[] = c.turns
-      ? c.turns.map((t) => ({ user: t.user ?? c.user, say: t.say, expect: t.expect }))
-      : [{ user: c.user, say: c.say ?? '', expect: [] }];
+      ? c.turns.map((t) => ({
+          user: t.user ?? c.user,
+          say: t.say,
+          newConversation: t.new_conversation,
+          expect: t.expect,
+        }))
+      : [{ user: c.user, say: c.say ?? '', newConversation: false, expect: [] }];
     const last = turns[turns.length - 1];
     if (last) last.expect = [...last.expect, ...c.expect];
     for (const assertion of turns.flatMap((t) => t.expect)) {

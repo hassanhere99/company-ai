@@ -15,7 +15,9 @@ describe('parseSuite', () => {
     );
     expect(suite.name).toBe('demo');
     expect(suite.cases).toHaveLength(9);
-    expect(suite.cases[0]?.turns).toEqual([{ user: 'alice', say: 'hello', expect: [] }]);
+    expect(suite.cases[0]?.turns).toEqual([
+      { user: 'alice', say: 'hello', newConversation: false, expect: [] },
+    ]);
     const two = suite.cases[8];
     expect(two?.turns.map((t) => [t.user, t.say, t.expect.length])).toEqual([
       ['bob', 'first', 1],

@@ -198,9 +198,36 @@ importers:
 
   evals:
     dependencies:
+      '@company-ai/api':
+        specifier: workspace:*
+        version: link:../apps/api
       '@company-ai/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
+      '@company-ai/mcp-hr':
+        specifier: workspace:*
+        version: link:../apps/mcp-hr
+      '@company-ai/mcp-jira':
+        specifier: workspace:*
+        version: link:../apps/mcp-jira
+      '@company-ai/mcp-kit':
+        specifier: workspace:*
+        version: link:../packages/mcp-kit
+      '@company-ai/mcp-slack':
+        specifier: workspace:*
+        version: link:../apps/mcp-slack
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../packages/oidc
+      '@hono/node-server':
+        specifier: ^2.1.11
+        version: 2.1.11(hono@5.0.0)
+      ioredis:
+        specifier: ^6.1.1
+        version: 6.1.1
+      postgres:
+        specifier: ^4.3.0
+        version: 4.3.0
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

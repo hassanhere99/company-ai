@@ -26,7 +26,8 @@ async function runCase(
     let result: TurnResult;
     try {
       const token = await o.tokens(turn.user);
-      const sameConversation = conversation?.user === turn.user ? conversation.id : undefined;
+      const sameConversation =
+        conversation?.user === turn.user && !turn.newConversation ? conversation.id : undefined;
       result = await o.client.ask(token, turn.say, sameConversation);
     } catch (err) {
       // A client-side failure (timeout, connection refused) fails the case; it does not stop the run.

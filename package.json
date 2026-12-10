@@ -17,7 +17,8 @@
     "format": "prettier --write .",
     "db:generate": "pnpm --filter @company-ai/api db:generate",
     "db:migrate": "pnpm --filter @company-ai/api db:migrate",
-    "rag:ingest": "tsx --env-file-if-exists=.env apps/api/src/ingest-cli.ts"
+    "rag:ingest": "tsx --env-file-if-exists=.env apps/api/src/ingest-cli.ts",
+    "eval": "tsx --env-file-if-exists=.env evals/src/cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

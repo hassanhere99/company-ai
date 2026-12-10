@@ -7,7 +7,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@company-ai/api": "workspace:*",
     "@company-ai/contracts": "workspace:*",
+    "@company-ai/mcp-hr": "workspace:*",
+    "@company-ai/mcp-jira": "workspace:*",
+    "@company-ai/mcp-kit": "workspace:*",
+    "@company-ai/mcp-slack": "workspace:*",
+    "@company-ai/oidc": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "ioredis": "^6.1.1",
+    "postgres": "^4.3.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
