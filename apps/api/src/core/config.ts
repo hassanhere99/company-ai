@@ -1,3 +1,4 @@
+import { RoleSchema } from '@company-ai/contracts';
 import { z } from 'zod';
 
 /**
@@ -34,6 +35,17 @@ const EnvSchema = z
     LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
     /** Placeholder identity until auth lands (layer 5): every request acts as this user. */
     DEV_USER_ID: z.string().min(1).default('dev-user'),
+    /** Roles of the placeholder user, comma separated. All of them by default so every document is visible. */
+    DEV_USER_ROLES: z
+      .string()
+      .default('intern,employee,hr,admin')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((r) => r.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(RoleSchema).min(1)),
     /** Display name of the placeholder user; the system prompt greets them by it. */
     DEV_USER_NAME: z.string().min(1).default('Dev User'),
     /** The company the assistant works for. Fills `{{company}}` in the system prompt. */
@@ -44,11 +56,33 @@ const EnvSchema = z
     SYSTEM_PROMPT_VERSION: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'must be a plain version name such as v1')
-      .default('v1'),
+      .default('v2'),
     /** Folder holding the prompt templates, relative to where the API runs (apps/api). */
     PROMPTS_DIR: z.string().min(1).default('src/modules/prompts/templates'),
     /** Estimated tokens allowed for system prompt plus history plus the new message. */
     CONTEXT_BUDGET_TOKENS: z.coerce.number().int().positive().default(6000),
+    /** Embedding model. Its vectors are only comparable with vectors from the same model. */
+    EMBED_MODEL: z.string().min(1).default('nomic-embed-text'),
+    /**
+     * Task prefixes some embedding models need. nomic-embed-text was trained with them: without
+     * "search_document: " on chunks and "search_query: " on questions, retrieval quality drops a
+     * lot. A model that needs none gets an empty string. Keep the trailing space (quote the value
+     * in .env).
+     */
+    EMBED_DOCUMENT_PREFIX: z.string().default('search_document: '),
+    EMBED_QUERY_PREFIX: z.string().default('search_query: '),
+    /** Context window for embedding calls (`options.num_ctx`). nomic-embed-text supports up to 8192. */
+    OLLAMA_EMBED_NUM_CTX: z.coerce.number().int().positive().default(2048),
+    /** Texts per embedding request while ingesting. */
+    RAG_EMBED_BATCH_SIZE: z.coerce.number().int().min(1).max(256).default(16),
+    /** How many chunks retrieval returns at most. */
+    RAG_TOP_K: z.coerce.number().int().min(1).max(50).default(4),
+    /** Chunks with cosine similarity below this are dropped. Tune it per embedding model. */
+    RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.55),
+    /** Target chunk size in estimated tokens (see core/tokens.ts). */
+    RAG_CHUNK_TOKENS: z.coerce.number().int().min(50).max(1000).default(500),
+    /** Share of a chunk repeated at the start of the next one (same section only). */
+    RAG_CHUNK_OVERLAP: z.coerce.number().min(0).max(0.5).default(0.15),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
     WEB_DIR: z.string().min(1).optional(),
   })

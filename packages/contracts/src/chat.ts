@@ -18,8 +18,8 @@ export type Usage = z.infer<typeof UsageSchema>;
 
 /**
  * The server-sent events `POST /chat` can emit. On the wire each one is
- * `event: <name>` and `data: <JSON of data>`. Layer 1 emits token, done and error; the others are
- * defined now so later layers add behaviour without changing the contract.
+ * `event: <name>` and `data: <JSON of data>`. Layer 1 emits token, done and error, layer 3 adds citation; the
+ * rest are defined now so later layers add behaviour without changing the contract.
  */
 export const TokenEventSchema = z.object({
   event: z.literal('token'),
@@ -45,13 +45,21 @@ export const ToolResultEventSchema = z.object({
   }),
 });
 
+/**
+ * One per retrieved chunk, sent before the first token. `n` is the number the model uses to cite
+ * it in its answer ("[1]").
+ */
 export const CitationEventSchema = z.object({
   event: z.literal('citation'),
   data: z.object({
+    n: z.number().int().positive(),
     documentId: z.string(),
+    chunkId: z.string(),
     title: z.string(),
-    source: z.string(),
-    snippet: z.string().optional(),
+    /** e.g. "Leave Policy > Sick leave" */
+    headingPath: z.string(),
+    /** Cosine similarity between the question and the chunk, 0 to 1. */
+    score: z.number(),
   }),
 });
 

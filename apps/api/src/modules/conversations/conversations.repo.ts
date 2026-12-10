@@ -11,6 +11,7 @@ const messageColumns = {
   interrupted: messages.interrupted,
   promptVersion: messages.promptVersion,
   promptHash: messages.promptHash,
+  contextChunkIds: messages.contextChunkIds,
   createdAt: messages.createdAt,
 };
 
@@ -38,6 +39,7 @@ export function createConversationsRepo(db: Db) {
           interrupted: message.interrupted ?? false,
           promptVersion: message.prompt?.version ?? null,
           promptHash: message.prompt?.hash ?? null,
+          contextChunkIds: message.contextChunkIds ?? [],
         })
         .returning(messageColumns);
       if (!row) throw new Error('insert into messages returned no row');

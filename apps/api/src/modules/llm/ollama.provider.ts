@@ -18,6 +18,8 @@ export interface OllamaProviderOptions {
   numCtx: number;
   /** Sent as `options.num_predict`: the most tokens the model may generate. */
   maxOutputTokens: number;
+  /** Sent as `options.num_ctx` on every embedding call, for the same reason as `numCtx`. */
+  embedNumCtx: number;
   /** Injectable for tests; defaults to the global fetch. */
   fetch?: typeof fetch;
 }
@@ -184,7 +186,14 @@ export function createOllamaProvider(options: OllamaProviderOptions): LLMProvide
   async function embed(texts: string[], model: string): Promise<number[][]> {
     const { signal, classify } = withTimeout();
     try {
-      const res = await post('/api/embed', { model, input: texts }, signal, model);
+      // Every option is explicit: Ollama's defaults would truncate silently and change between versions.
+      const body = {
+        model,
+        input: texts,
+        truncate: false, // a text that does not fit is an error, not a quietly shortened vector
+        options: { num_ctx: options.embedNumCtx },
+      };
+      const res = await post('/api/embed', body, signal, model);
       return EmbedResponseSchema.parse(await res.json()).embeddings;
     } catch (err) {
       if (signal.aborted) classify(err);

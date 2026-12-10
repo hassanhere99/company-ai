@@ -29,6 +29,49 @@ export interface FakeProvider extends LLMProvider {
 
 const EMBEDDING_DIMENSIONS = 768;
 
+/** Task prefixes some real embedding models need (nomic: "search_document: "). They carry no meaning here. */
+const TASK_PREFIX = /^(search_document|search_query|classification|clustering): /;
+
+/** Words too common to say anything about a topic. Real embedding models learn this; the fake is told. */
+const STOP_WORDS = new Set(
+  'a an the of to in on at for and or is are was be do does did i we you me my our your it its this that with as by from how what which who can will have has get'.split(
+    ' ',
+  ),
+);
+
+/** Lower-case words with a trailing plural "s" removed, so "leaves" and "leave" meet. */
+function words(text: string): string[] {
+  return (
+    text
+      .replace(TASK_PREFIX, '')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+    .filter((w) => !STOP_WORDS.has(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+}
+
+/**
+ * A deterministic stand-in for an embedding model: every word is hashed to one of 768 slots (with a
+ * sign), counts are added up, and the vector is scaled to length 1. Two texts that share words
+ * point the same way, so cosine similarity is high; texts that share none score about 0. Not
+ * semantic (it cannot know "pay" and "salary" are related), but real enough for retrieval tests.
+ */
+function hashedBagOfWords(text: string): number[] {
+  const vector = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+  for (const word of words(text)) {
+    const digest = createHash('sha256').update(word).digest();
+    const slot = digest.readUInt32BE(0) % EMBEDDING_DIMENSIONS;
+    vector[slot] = (vector[slot] ?? 0) + ((digest[4] ?? 0) % 2 === 0 ? 1 : -1);
+  }
+  const length = Math.hypot(...vector);
+  if (length === 0) {
+    vector[0] = 1; // text with no words: any fixed unit vector, so cosine never divides by zero
+    return vector;
+  }
+  return vector.map((v) => v / length);
+}
+
 function tokenize(text: string): string[] {
   return text.match(/\S+\s*/g) ?? [];
 }
@@ -93,15 +136,7 @@ export function createFakeProvider(options: FakeProviderOptions = {}): FakeProvi
   }
 
   function embed(texts: string[]): Promise<number[][]> {
-    return Promise.resolve(
-      texts.map((text) => {
-        const digest = createHash('sha256').update(text).digest();
-        return Array.from(
-          { length: EMBEDDING_DIMENSIONS },
-          (_, i) => ((digest[i % digest.length] ?? 0) - 128) / 128,
-        );
-      }),
-    );
+    return Promise.resolve(texts.map(hashedBagOfWords));
   }
 
   return { calls, chat, embed };

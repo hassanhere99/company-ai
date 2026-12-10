@@ -8,6 +8,11 @@ One interface for "something that answers", with a real and a fake implementatio
 - **OllamaProvider**: streams `/api/chat` NDJSON (lines can be split across network chunks),
   maps `prompt_eval_count` / `eval_count` to usage, one timeout (`LLM_TIMEOUT_MS`) per request,
   `AbortSignal` support.
+- **Embeddings**: `embed(texts, model)`. Ollama gets `POST /api/embed` with explicit
+  `options.num_ctx` (`OLLAMA_EMBED_NUM_CTX`) and `truncate: false`: never Ollama's defaults. The fake
+  returns a deterministic hashed bag-of-words vector (768 dims, unit length; lower-cased, plural "s"
+  and common words ignored, task prefixes ignored), so texts that share words score higher and
+  retrieval tests are real, though not semantic.
 - **Errors** (messages are for operators: log them, never show them to users):
   `OllamaUnreachableError`, `ModelNotPulledError`, `LLMTimeoutError`, `LLMAbortedError`,
   `LLMProviderError`. Each has a `code`.
@@ -16,7 +21,7 @@ One interface for "something that answers", with a real and a fake implementatio
   `failWith` / `failAfterTokens` script failures, `reply` may be a function of the request (to
   script a model that reads its system prompt), `.calls` records what the model was given.
 - **Config**: `LLM_PROVIDER` (`ollama`|`fake`), `OLLAMA_URL`, `MODEL_SMALL`, `MODEL_BIG`,
-  `LLM_TIMEOUT_MS`, `OLLAMA_NUM_CTX` and `LLM_MAX_OUTPUT_TOKENS` (sent as `options.num_ctx` /
+  `LLM_TIMEOUT_MS`, `OLLAMA_EMBED_NUM_CTX`, `OLLAMA_NUM_CTX` and `LLM_MAX_OUTPUT_TOKENS` (sent as `options.num_ctx` /
   `num_predict` on every chat; without them Ollama silently truncates the front of long prompts).
 - **Depends on**: `@company-ai/contracts` (the `Usage` type). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/llm` (Ollama against a mocked `fetch`).

@@ -3,7 +3,8 @@ import type { Logger } from '../../core/logger.js';
 import type { ConversationsService } from '../conversations/index.js';
 import { LLMAbortedError, type LLMProvider } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
-import { fitToBudget } from './chat.context.js';
+import type { RagService } from '../rag/index.js';
+import { buildPrompt } from './chat.context.js';
 import { toClientError } from './chat.errors.js';
 
 export interface ChatServiceDeps {
@@ -12,6 +13,8 @@ export interface ChatServiceDeps {
   /** Which model answers. A router picks per request in layer 7. */
   model: string;
   prompts: PromptsService;
+  /** Finds the company documents relevant to a question. */
+  rag: Pick<RagService, 'retrieve'>;
   /** Fills `{{company}}` and `{{assistantName}}` in the system prompt. */
   persona: { company: string; assistantName: string };
   /** Estimated tokens for system prompt + history + new message (see chat.context.ts). */
@@ -22,7 +25,7 @@ export interface ChatServiceDeps {
 
 export interface ChatTurn {
   conversationId: string;
-  /** Token events, then exactly one done or error event (none if the client left). */
+  /** Citation events, token events, then exactly one done or error event (none if the client left). */
   events: AsyncGenerator<SseEvent>;
 }
 
@@ -35,6 +38,8 @@ export interface ChatService {
     userId: string;
     /** Shown to the model in the system prompt. */
     userName: string;
+    /** Decides which documents may be retrieved for this user. */
+    roles: string[];
     request: ChatRequest;
     /** Aborted when the client disconnects. */
     signal: AbortSignal;
@@ -47,12 +52,13 @@ export function createChatService({
   conversations,
   model,
   prompts,
+  rag,
   persona,
   contextBudgetTokens,
   now = () => new Date(),
 }: ChatServiceDeps): ChatService {
   return {
-    async start({ userId, userName, request, signal, logger }) {
+    async start({ userId, userName, roles, request, signal, logger }) {
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
       const history = request.conversationId
         ? await conversations.loadHistory(userId, conversationId)
@@ -69,29 +75,13 @@ export function createChatService({
         userName,
         today: now().toISOString().slice(0, 10),
       });
-      const fitted = fitToBudget({
-        system: prompt.text,
-        history: history.map((m) => ({ role: m.role, content: m.content })),
-        current: request.message,
-        budgetTokens: contextBudgetTokens,
-      });
-      if (fitted.droppedMessages > 0 || fitted.overBudget) {
-        logger.info(
-          {
-            conversationId,
-            droppedMessages: fitted.droppedMessages,
-            estimatedTokens: fitted.estimatedTokens,
-            overBudget: fitted.overBudget,
-          },
-          'history trimmed to fit the context budget',
-        );
-      }
-      const messages = fitted.messages;
       const promptTrace = { version: prompt.version, hash: prompt.hash };
 
       async function* events(): AsyncGenerator<SseEvent> {
         let answer = '';
         let usage: Usage = { promptTokens: 0, completionTokens: 0 };
+        /** Chunks the model was shown, in citation order. Stored with the answer. */
+        let contextChunkIds: string[] = [];
 
         /** Keep what the model said so far, flagged so nobody mistakes it for a full answer. */
         const savePartial = async () => {
@@ -102,6 +92,7 @@ export function createChatService({
               content: answer,
               interrupted: true,
               prompt: promptTrace,
+              contextChunkIds,
             })
             .catch((err: unknown) =>
               logger.error({ err, conversationId }, 'saving partial answer failed'),
@@ -109,7 +100,43 @@ export function createChatService({
         };
 
         try {
-          for await (const chunk of llm.chat({ model, messages, signal })) {
+          const retrieved = await rag.retrieve(request.message, { roles });
+          const fitted = buildPrompt({
+            system: prompt.text,
+            history: history.map((m) => ({ role: m.role, content: m.content })),
+            question: request.message,
+            chunks: retrieved,
+            budgetTokens: contextBudgetTokens,
+          });
+          if (fitted.droppedChunks > 0 || fitted.droppedMessages > 0 || fitted.overBudget) {
+            logger.info(
+              {
+                conversationId,
+                droppedChunks: fitted.droppedChunks,
+                droppedMessages: fitted.droppedMessages,
+                estimatedTokens: fitted.estimatedTokens,
+                overBudget: fitted.overBudget,
+              },
+              'context trimmed to fit the budget',
+            );
+          }
+          contextChunkIds = fitted.kept.map((c) => c.chunkId);
+          // Sources first, so the client can show them while the answer is still being written.
+          for (const [i, c] of fitted.kept.entries()) {
+            yield {
+              event: 'citation',
+              data: {
+                n: i + 1,
+                documentId: c.documentId,
+                chunkId: c.chunkId,
+                title: c.title,
+                headingPath: c.headingPath,
+                score: c.score,
+              },
+            };
+          }
+
+          for await (const chunk of llm.chat({ model, messages: fitted.messages, signal })) {
             if (chunk.type === 'text') {
               answer += chunk.delta;
               yield { event: 'token', data: { text: chunk.delta } };
@@ -122,6 +149,7 @@ export function createChatService({
             role: 'assistant',
             content: answer,
             prompt: promptTrace,
+            contextChunkIds,
           });
           yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
         } catch (err) {

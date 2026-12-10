@@ -22,6 +22,20 @@
       "when": 1796855848806,
       "tag": "0002_message-prompt-trace",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796856528071,
+      "tag": "0003_rag-documents-and-chunks",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796856535978,
+      "tag": "0004_message-context-chunks",
+      "breakpoints": true
     }
   ]
 }

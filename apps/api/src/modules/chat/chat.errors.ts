@@ -1,5 +1,6 @@
 import type { SseEvent } from '@company-ai/contracts';
 import { LLMError } from '../llm/index.js';
+import { EmbeddingModelMismatchError, EmbeddingShapeError } from '../rag/index.js';
 
 type ErrorEventData = Extract<SseEvent, { event: 'error' }>['data'];
 
@@ -25,6 +26,12 @@ export function toClientError(err: unknown): ErrorEventData {
       case 'provider':
         return { code: 'llm_error', message: 'The model failed to answer. Please try again.' };
     }
+  }
+  if (err instanceof EmbeddingModelMismatchError || err instanceof EmbeddingShapeError) {
+    return {
+      code: 'knowledge_base_unavailable',
+      message: 'The company knowledge base needs to be rebuilt by an administrator.',
+    };
   }
   return { code: 'internal_error', message: 'Something went wrong. Please try again.' };
 }

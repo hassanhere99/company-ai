@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { SseEventSchema } from '@company-ai/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../test/test-env.js';
-import { createApp } from './app.js';
+import { createApp, createIngestApp } from './app.js';
 import { loadConfig } from './core/config.js';
 import { createLogger } from './core/logger.js';
 
@@ -18,6 +18,7 @@ const config = loadConfig({
   DATABASE_URL: TEST_DATABASE_URL,
   REDIS_URL: TEST_REDIS_URL,
   LLM_PROVIDER: 'fake',
+  RAG_MIN_SCORE: '0.25', // the fake embedder scores lower than a real model
   DEV_USER_ID: 'app-test-user',
   PROMPTS_DIR: fileURLToPath(new URL('./modules/prompts/templates', import.meta.url)),
   WEB_DIR: webDir,
@@ -49,6 +50,37 @@ describe('composition root', () => {
     expect(last).toContain('event: done');
     const data = JSON.parse(last.split('\n')[1]?.slice(6) ?? '{}') as unknown;
     expect(SseEventSchema.safeParse({ event: 'done', data }).success).toBe(true);
+  });
+
+  it('answers from the ingested documents, with citations first', async () => {
+    const ingest = createIngestApp(config);
+    try {
+      const docs = fileURLToPath(new URL('../../../infra/docs', import.meta.url));
+      const summary = await ingest.rag.ingest(docs);
+      expect(summary.failed).toEqual([]);
+      // Vectors are stamped `<provider>:<model>`: the same app pointed at Ollama must refuse them.
+      const other = createIngestApp({ ...config, LLM_PROVIDER: 'ollama' });
+      try {
+        await expect(other.rag.retrieve('sick leave', { roles: ['employee'] })).rejects.toThrow(
+          /"fake:nomic-embed-text".*"ollama:nomic-embed-text"/,
+        );
+      } finally {
+        await other.close();
+      }
+    } finally {
+      await ingest.close();
+    }
+    const res = await api.app.request('/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'how many sick leaves do I get' }),
+    });
+    const events = (await res.text())
+      .trim()
+      .split('\n\n')
+      .map((b) => /^event: (.*)$/m.exec(b)?.[1]);
+    expect(events[0]).toBe('citation');
+    expect(events.at(-1)).toBe('done');
   });
 
   it('refuses to start when the active prompt template is missing', () => {

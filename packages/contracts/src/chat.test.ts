@@ -25,7 +25,17 @@ describe('SseEventSchema', () => {
     { event: 'token', data: { text: 'hel' } },
     { event: 'tool_call', data: { id: 'c1', name: 'get_leave', arguments: { days: 2 } } },
     { event: 'tool_result', data: { id: 'c1', name: 'get_leave', result: { left: 3 } } },
-    { event: 'citation', data: { documentId: 'd1', title: 'Leave policy', source: 'hr/leave.md' } },
+    {
+      event: 'citation',
+      data: {
+        n: 1,
+        documentId: 'd1',
+        chunkId: 'c1',
+        title: 'Leave Policy',
+        headingPath: 'Leave Policy > Sick leave',
+        score: 0.82,
+      },
+    },
     {
       event: 'done',
       data: {

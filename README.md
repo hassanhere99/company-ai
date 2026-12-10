@@ -10,7 +10,8 @@ CI needs no API key and no GPU.
 - Plan and spec: [docs/PLAN.md](docs/PLAN.md)
 - Conventions for people and agents: [AGENTS.md](AGENTS.md)
 - Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation), [docs/LAYER-1.md](docs/LAYER-1.md)
-  (the API call); more land with each PR
+  (the API call), [docs/LAYER-2.md](docs/LAYER-2.md) (system prompt),
+  [docs/LAYER-3.md](docs/LAYER-3.md) (RAG); more land with each PR
 
 ## Quickstart (laptop, no GPU)
 
@@ -31,6 +32,7 @@ model is slow but works:
 
 ```bash
 scripts/pull-models.sh        # qwen2.5:1.5b, qwen2.5:7b, nomic-embed-text (about 6 GB)
+pnpm rag:ingest infra/docs    # layer 3: load the Acme policy documents (needs nomic-embed-text)
 ```
 
 ## Checks

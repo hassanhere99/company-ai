@@ -14,3 +14,4 @@ export {
   type SseEventName,
   type Usage,
 } from './chat.js';
+export { ROLES, RoleSchema, type Role } from './roles.js';
