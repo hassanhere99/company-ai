@@ -4,6 +4,7 @@ export type {
   ConsumeResult,
   PendingAction,
   PendingActions,
+  McpTokenProvider,
   PendingSave,
   Prepared,
   RegisteredTool,

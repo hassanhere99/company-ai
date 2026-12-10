@@ -8,12 +8,19 @@ import { z } from 'zod';
 export const CONTEXT_SAFETY_MARGIN = 0.85;
 
 /** `name` becomes the prefix of the tool names the model sees, so it must be a plain word. */
-const McpServerSchema = z.object({
-  name: z
-    .string()
-    .regex(/^[a-z][a-z0-9_-]{0,31}$/, 'name must be lower-case letters, digits, - or _'),
-  url: z.url(),
-});
+const McpServerSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,31}$/, 'name must be lower-case letters, digits, - or _'),
+    url: z.url(),
+    /**
+     * The `aud` of the token this server accepts: the name the identity provider knows it by.
+     * Default `mcp-<name>`. The API exchanges the user's token for one with exactly this audience.
+     */
+    audience: z.string().min(1).optional(),
+  })
+  .transform((s) => ({ ...s, audience: s.audience ?? `mcp-${s.name}` }));
 export type McpServerConfig = z.infer<typeof McpServerSchema>;
 
 const EnvSchema = z
@@ -54,6 +61,11 @@ const EnvSchema = z
     OIDC_AUDIENCE: z.string().min(1).default('company-ai-api'),
     /** Where the provider publishes its keys. Default: Keycloak's path under the issuer. */
     OIDC_JWKS_URL: z.url().optional(),
+    /** The provider's token endpoint, for the token exchange. Default: Keycloak's path under the issuer. */
+    OIDC_TOKEN_URL: z.url().optional(),
+    /** The confidential client this API is, and its secret (needed when MCP_SERVERS is not empty). */
+    OIDC_CLIENT_ID: z.string().min(1).default('company-ai-api'),
+    OIDC_CLIENT_SECRET: z.string().min(1).optional(),
     /** Dev mode only (AUTH_MODE=dev): every request acts as this user. */
     DEV_USER_ID: z.string().min(1).default('dev-user'),
     /** Roles of the dev-mode user, comma separated. All of them by default so every document is visible. */
@@ -136,11 +148,6 @@ const EnvSchema = z
         (servers) => new Set(servers.map((s) => s.name)).size === servers.length,
         'server names must be unique',
       ),
-    /**
-     * Shared secret the API sends to the MCP servers (`Authorization: Bearer`). INSECURE
-     * PLACEHOLDER until layer 5, which forwards the user's own OAuth token instead.
-     */
-    MCP_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
     /** How many model calls one question may use while it keeps asking for tools. */
     TOOL_MAX_ITERATIONS: z.coerce.number().int().min(1).max(10).default(5),
     /** Longest one tool call may take; slower ones are cut off and the model is told. */
@@ -174,13 +181,25 @@ const EnvSchema = z
           'is required when AUTH_MODE=oidc, e.g. http://localhost:8080/realms/acme (or set AUTH_MODE=dev for local work without Keycloak)',
       });
     }
-    if (env.MCP_SERVERS.length > 0 && !env.MCP_SERVICE_TOKEN) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['MCP_SERVICE_TOKEN'],
-        message:
-          'is required when MCP_SERVERS is not empty (the MCP servers reject calls without it)',
-      });
+    if (env.MCP_SERVERS.length > 0) {
+      // The MCP servers only accept tokens made for them, which the API gets by exchanging the
+      // user's own token (ADR 0002). Dev mode has no user token to exchange.
+      if (env.AUTH_MODE === 'dev') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MCP_SERVERS'],
+          message:
+            'needs AUTH_MODE=oidc: the MCP servers verify the user token, and dev mode has none. Use no MCP_SERVERS in dev mode.',
+        });
+      }
+      if (!env.OIDC_CLIENT_SECRET) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OIDC_CLIENT_SECRET'],
+          message:
+            'is required when MCP_SERVERS is not empty (the API exchanges tokens as the confidential client company-ai-api)',
+        });
+      }
     }
     // Ollama silently cuts the FRONT of an oversized prompt, which would drop the system prompt.
     const room = Math.floor(

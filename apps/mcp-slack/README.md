@@ -9,7 +9,6 @@ in `slack.messages`, in the Postgres schema **`slack`** with its own `drizzle/` 
 | `post_message` | write | `{channel, text, idempotencyKey}` as the calling user. |
 
 - **Idempotent**: `unique(author_email, idempotency_key)` (tested, including 8 concurrent calls).
-- **Caller identity is an INSECURE placeholder** (service token + claimed `X-User-Email`); layer 5
-  replaces it with the user's verified token.
-- **Config**: `DATABASE_URL`, `MCP_SERVICE_TOKEN`, `MCP_SLACK_PORT` (3103). Migrates itself at startup.
+- **Caller identity** comes only from the verified token (issuer, `aud=mcp-slack`); 401 otherwise.
+- **Config**: `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL?`, `MCP_SLACK_AUDIENCE`, `MCP_SLACK_PORT` (3103). Migrates itself at startup.
 - **Test**: `pnpm test apps/mcp-slack`.

@@ -4,11 +4,16 @@ import { z } from 'zod';
 import { TEST_REDIS_URL } from '../../../test/test-env.js';
 import { createLogger } from '../../core/logger.js';
 import { createRedis } from '../../core/redis.js';
+import {
+  startTestIssuer,
+  TEST_API_CLIENT_ID,
+  TEST_API_CLIENT_SECRET,
+} from '@company-ai/oidc/testkit';
+import { createTokenExchanger } from '../identity/index.js';
 import { createToolsService } from './index.js';
 import {
   errorResult,
   startFakeMcp,
-  TEST_SERVICE_TOKEN,
   type FakeMcpServer,
   type FakeTool,
 } from '../../../test/fake-mcp.js';
@@ -16,7 +21,23 @@ import type { ToolsService } from './index.js';
 
 const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
 const redis = createRedis(TEST_REDIS_URL);
-afterAll(() => redis.disconnect());
+const idp = await startTestIssuer({
+  allowedAudiences: ['mcp-hr', 'mcp-jira', 'mcp-slack'],
+});
+const tokens = createTokenExchanger({
+  tokenUrl: idp.tokenUrl,
+  clientId: TEST_API_CLIENT_ID,
+  clientSecret: TEST_API_CLIENT_SECRET,
+});
+const userToken = await idp.userToken({
+  sub: 'sara-sub',
+  email: 'sara.khan@acme.test',
+  roles: ['employee'],
+});
+afterAll(async () => {
+  redis.disconnect();
+  await idp.close();
+});
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -44,8 +65,8 @@ async function build(
   options: Partial<Parameters<typeof createToolsService>[0]> = {},
 ): Promise<ToolsService> {
   const service = createToolsService({
-    servers: servers.map((s) => ({ name: s.name, url: s.server.url })),
-    serviceToken: TEST_SERVICE_TOKEN,
+    servers: servers.map((s) => ({ name: s.name, url: s.server.url, audience: 'mcp-hr' })),
+    tokens,
     redis,
     logger,
     timeoutMs: 2000,
@@ -61,7 +82,7 @@ async function build(
 }
 
 async function fake(tools: FakeTool[] = hrTools, port = 0) {
-  const server = await startFakeMcp(tools, port);
+  const server = await startFakeMcp(tools, { idp, port });
   cleanup.push(() => server.close());
   return server;
 }
@@ -106,7 +127,7 @@ describe('discovery', () => {
   it('starts without a server that is down, reports it, and picks it up when it appears', async () => {
     const live = await fake([{ name: 'ping', readOnly: true }]);
     // Reserve a port, then free it: nothing listens there yet.
-    const spare = await startFakeMcp([]);
+    const spare = await startFakeMcp([], { idp });
     const { port, url } = spare;
     await spare.close();
 
@@ -127,10 +148,13 @@ describe('discovery', () => {
     expect(tools.definitions().map((t) => t.name)).toContain('hr.apply_leave');
   });
 
-  it('treats a server that rejects the service token as down', async () => {
+  it("treats a server that rejects the API's discovery token as down", async () => {
     const hr = await fake();
     const tools = await build([{ name: 'hr', server: hr }], {
-      serviceToken: 'a-wrong-token-0123456',
+      tokens: {
+        forService: () => idp.sign({ sub: 'x', aud: 'mcp-nope' }),
+        forUser: () => idp.sign({ sub: 'x', aud: 'mcp-nope' }),
+      },
     });
     expect(tools.definitions()).toEqual([]);
     expect(tools.status()).toEqual([{ name: 'hr', ok: false, toolCount: 0 }]);
@@ -232,7 +256,7 @@ describe('run', () => {
   ) => {
     const prepared = tools.prepare({ name, arguments: args });
     if (!prepared.ready) throw new Error('not ready');
-    return tools.run(prepared.tool, prepared.args, { userEmail: 'sara.khan@acme.test', ...extra });
+    return tools.run(prepared.tool, prepared.args, { userToken, ...extra });
   };
 
   it('calls the tool as the user, adds the idempotency key, and summarizes without the data', async () => {
@@ -245,7 +269,7 @@ describe('run', () => {
     expect(result).toMatchObject({ isError: false, content: '{"requestId":"r1"}' });
     expect(result.summary).toBe('Completed (18 characters returned).');
     expect(result.summary).not.toContain('r1');
-    expect(hr.calls).toEqual([
+    expect(hr.calls).toMatchObject([
       {
         tool: 'apply_leave',
         args: { ...valid, idempotencyKey: 'approval-1234' },
@@ -313,7 +337,7 @@ describe('pending actions', () => {
   const make = (ttlSeconds = 300) => {
     const service = createToolsService({
       servers: [],
-      serviceToken: TEST_SERVICE_TOKEN,
+      tokens,
       redis,
       logger,
       timeoutMs: 1000,

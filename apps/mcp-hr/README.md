@@ -7,7 +7,7 @@ their own `drizzle/` migrations and history table (`hr.__drizzle_migrations`).
 
 | Tool                | Kind  | What it does                                                         |
 | ------------------- | ----- | -------------------------------------------------------------------- |
-| `get_leave_balance` | read  | Remaining days per leave type for the caller (`X-User-Email`).       |
+| `get_leave_balance` | read  | Remaining days per leave type for the caller (from the token).       |
 | `apply_leave`       | write | `{startDate, endDate, type, reason, idempotencyKey}` for the caller. |
 | `get_salary`        | read  | `{employeeEmail}`: the monthly salary of anyone. **No authz yet.**   |
 | `get_my_salary`     | read  | The caller's own monthly salary (no arguments).                      |
@@ -18,9 +18,10 @@ their own `drizzle/` migrations and history table (`hr.__drizzle_migrations`).
   requests cannot overdraw it.
 - **Idempotent writes**: `unique(employee_email, idempotency_key)`. The same key again returns the
   first result (`replayed: true`) and writes nothing; the same key with other arguments is refused.
-- **Caller identity is an INSECURE placeholder**: `Authorization: Bearer $MCP_SERVICE_TOKEN` (401
-  without it) plus a claimed `X-User-Email`. Layer 5 replaces it with the user's verified token.
-- **Config** (`core/config.ts`): `DATABASE_URL`, `MCP_SERVICE_TOKEN` (16+ chars), `MCP_HR_PORT`
+- **Caller identity** comes only from the verified token (issuer, `aud=mcp-hr`, RS256/ES256); 401
+  without one, and the API's own token or another server's token is refused. No identity header.
+- **Config** (`core/config.ts`): `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL?`, `MCP_HR_AUDIENCE`
+  (`mcp-hr`), `MCP_HR_PORT`
   (3101), `SEED_DEMO_DATA` (on outside production; ten people, including the CEO, the four people of the Keycloak realm and the intern
   `dev.user@acme.test`; people who already exist are left alone).
 - **Run**: `pnpm dev` starts it with the API. It runs its own migrations at startup.

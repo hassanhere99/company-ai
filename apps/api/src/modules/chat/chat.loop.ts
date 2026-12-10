@@ -60,7 +60,8 @@ export interface LoopDeps {
   model: string;
   maxIterations: number;
   userId: string;
-  userEmail: string;
+  /** The access token of THIS request, exchanged per MCP server by `tools`. Never stored or logged. */
+  userToken: string;
   /** The roles of THIS request's token (also on a confirmation: never remembered from before). */
   roles: Role[];
   /** Decides which tools the model is offered, and refuses a call to any other. */
@@ -239,14 +240,16 @@ export async function* runToolLoop(
       } else if (decision) {
         // Run exactly what the human approved, with their approval's id as the idempotency key.
         outcome = await tools.run(prepared.tool, decision.approvedArgs, {
-          userEmail: deps.userEmail,
+          userToken: deps.userToken,
+          requestId: deps.requestId,
           idempotencyKey: decision.actionId,
           signal,
         });
         await record(decision.approvedArgs, decisionOf(outcome, true));
       } else if (prepared.tool.kind === 'read') {
         outcome = await tools.run(prepared.tool, prepared.args, {
-          userEmail: deps.userEmail,
+          userToken: deps.userToken,
+          requestId: deps.requestId,
           signal,
         });
         await record(prepared.args, decisionOf(outcome, true));

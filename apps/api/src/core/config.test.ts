@@ -135,7 +135,7 @@ describe('loadConfig: retrieval settings', () => {
 
 describe('loadConfig: tools', () => {
   const server = { name: 'hr', url: 'http://localhost:3101/mcp' };
-  const token = 'a-service-token-of-16+';
+  const secret = 'a-client-secret';
 
   it('has no tools by default, and sensible loop limits', () => {
     expect(loadConfig(valid)).toMatchObject({
@@ -147,10 +147,14 @@ describe('loadConfig: tools', () => {
     });
   });
 
-  it('parses MCP_SERVERS from JSON and needs the service token with it', () => {
+  it('parses MCP_SERVERS from JSON; they need OIDC and the API client secret', () => {
     const env = { ...valid, MCP_SERVERS: JSON.stringify([server]) };
-    expect(() => loadConfig(env)).toThrow(/MCP_SERVICE_TOKEN/);
-    expect(loadConfig({ ...env, MCP_SERVICE_TOKEN: token }).MCP_SERVERS).toEqual([server]);
+    expect(() => loadConfig(env)).toThrow(/AUTH_MODE=oidc/);
+    const oidc = { ...env, AUTH_MODE: 'oidc', OIDC_ISSUER: 'http://localhost:8080/realms/acme' };
+    expect(() => loadConfig(oidc)).toThrow(/OIDC_CLIENT_SECRET/);
+    expect(loadConfig({ ...oidc, OIDC_CLIENT_SECRET: secret }).MCP_SERVERS).toEqual([
+      { ...server, audience: 'mcp-hr' },
+    ]);
   });
 
   it.each([
@@ -162,9 +166,7 @@ describe('loadConfig: tools', () => {
     ['a bad url', JSON.stringify([{ ...server, url: 'localhost' }])],
     ['duplicate names', JSON.stringify([server, server])],
   ])('rejects MCP_SERVERS with %s', (_name, value) => {
-    expect(() => loadConfig({ ...valid, MCP_SERVICE_TOKEN: token, MCP_SERVERS: value })).toThrow(
-      /MCP_SERVERS/,
-    );
+    expect(() => loadConfig({ ...valid, MCP_SERVERS: value })).toThrow(/MCP_SERVERS/);
   });
 
   it('lower-cases and validates the dev user email (it goes into a header)', () => {

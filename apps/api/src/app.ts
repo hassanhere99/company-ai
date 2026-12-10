@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createTokenVerifier } from '@company-ai/oidc';
+import { createTokenVerifier, defaultJwksUrl } from '@company-ai/oidc';
 import { sql } from 'drizzle-orm';
 import type { Config } from './core/config.js';
 import { createDb, type Db } from './core/db.js';
@@ -12,7 +12,11 @@ import { createAuthService } from './modules/auth/index.js';
 import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
-import { createDevIdentity, createOidcIdentity } from './modules/identity/index.js';
+import {
+  createDevIdentity,
+  createOidcIdentity,
+  createTokenExchanger,
+} from './modules/identity/index.js';
 import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
@@ -66,9 +70,7 @@ function createIdentity(config: Config, logger: Logger) {
     verifier: createTokenVerifier({
       issuer: config.OIDC_ISSUER,
       audience: config.OIDC_AUDIENCE,
-      jwksUrl:
-        config.OIDC_JWKS_URL ??
-        `${config.OIDC_ISSUER.replace(/\/$/, '')}/protocol/openid-connect/certs`,
+      jwksUrl: config.OIDC_JWKS_URL ?? defaultJwksUrl(config.OIDC_ISSUER),
     }),
   });
 }
@@ -92,10 +94,17 @@ export function createApp(
 
   // No MCP_SERVERS = no tools: the chat is then plain retrieval-augmented Q&A, as in layer 3.
   const tools =
-    config.MCP_SERVERS.length > 0 && config.MCP_SERVICE_TOKEN
+    config.MCP_SERVERS.length > 0 && config.OIDC_ISSUER && config.OIDC_CLIENT_SECRET
       ? createToolsService({
           servers: config.MCP_SERVERS,
-          serviceToken: config.MCP_SERVICE_TOKEN,
+          // Not the user's token: a token exchanged for each server (ADR 0002).
+          tokens: createTokenExchanger({
+            tokenUrl:
+              config.OIDC_TOKEN_URL ??
+              `${config.OIDC_ISSUER.replace(/\/$/, '')}/protocol/openid-connect/token`,
+            clientId: config.OIDC_CLIENT_ID,
+            clientSecret: config.OIDC_CLIENT_SECRET,
+          }),
           redis,
           logger,
           timeoutMs: config.TOOL_TIMEOUT_MS,

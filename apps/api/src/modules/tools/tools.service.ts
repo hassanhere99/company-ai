@@ -8,6 +8,7 @@ import { createMcpConnector, type McpConnector, type RemoteTool } from './tools.
 import { capOutput, summarize, summarizeArgs, textOf } from './tools.output.js';
 import { createPendingActions } from './tools.pending.js';
 import type {
+  McpTokenProvider,
   RegisteredTool,
   ServerStatus,
   ToolFailure,
@@ -17,8 +18,8 @@ import type {
 
 export interface ToolsServiceDeps {
   servers: McpServerConfig[];
-  /** Layer-4 placeholder secret the MCP servers require. */
-  serviceToken: string;
+  /** Mints the tokens the MCP servers accept (token exchange). */
+  tokens: McpTokenProvider;
   redis: Redis;
   logger: Logger;
   /** Longest one tool call may take. */
@@ -76,7 +77,7 @@ function register(server: string, remote: RemoteTool): RegisteredTool {
 
 export function createToolsService(deps: ToolsServiceDeps): ToolsService {
   const { logger } = deps;
-  const connector = deps.connector ?? createMcpConnector({ serviceToken: deps.serviceToken });
+  const connector = deps.connector ?? createMcpConnector();
   const discoveryTimeoutMs = deps.discoveryTimeoutMs ?? 5000;
   const servers = new Map<string, ServerState>(
     deps.servers.map((config) => [config.name, { config, ok: false, tools: [] }]),
@@ -115,9 +116,10 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
   /** One discovery attempt. Returns whether the server is up now. */
   async function discover(state: ServerState): Promise<boolean> {
     try {
-      const remote = await connector.listTools(state.config, {
-        signal: AbortSignal.timeout(discoveryTimeoutMs),
-      });
+      const signal = AbortSignal.timeout(discoveryTimeoutMs);
+      // No user at startup: the API's own identity, which a server lets list tools and nothing else.
+      const token = await deps.tokens.forService(state.config.audience, signal);
+      const remote = await connector.listTools(state.config, { token, signal });
       state.tools = acceptTools(state.config.name, remote);
       state.ok = true;
       logger.info(
@@ -241,10 +243,13 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
         ? { ...args, [IDEMPOTENCY_KEY_ARG]: ctx.idempotencyKey ?? randomUUID() }
         : args;
       try {
+        // Swap the user's token for one made for THIS server (cached); the user's own token never
+        // leaves the API. Who the server sees as the caller is whatever that token says.
+        const token = await deps.tokens.forUser(ctx.userToken, server.config.audience, signal);
         const result = await connector.callTool(
           server.config,
           { name: tool.remoteName, arguments: sent },
-          { userEmail: ctx.userEmail, signal, timeoutMs: deps.timeoutMs },
+          { token, requestId: ctx.requestId, signal, timeoutMs: deps.timeoutMs },
         );
         const text = textOf(result.content);
         return outcome(result.isError ? 'tool_error' : undefined, text);

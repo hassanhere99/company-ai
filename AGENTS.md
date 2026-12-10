@@ -129,8 +129,10 @@ Files appear only when needed. Look at `modules/health` for a working example.
   and the API. Business rules live in the MCP server's service, not only in the schema.
 - Tool problems (bad arguments, errors, timeouts) go back to the model as tool results; tool output
   is capped before the model sees it, and the client only gets a summary of it.
-- MCP caller identity is an INSECURE placeholder in layer 4 (service token + `X-User-Email`).
-  Layer 5 replaces it. Do not build on it.
+- MCP caller identity comes only from a verified JWT whose `aud` is that server. The API never
+  forwards the user's token (the MCP spec forbids token passthrough): it exchanges it per server
+  (RFC 8693). There is no shared secret and no identity header. Authorization rules that matter
+  live in each server's service layer; the API's `rbac.yaml` only filters what the model is shown.
 
 ## How to add a module
 

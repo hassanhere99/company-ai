@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createDb, createMcpApp, type Logger } from '@company-ai/mcp-kit';
+import { createTokenVerifier, defaultJwksUrl } from '@company-ai/oidc';
 import type { Config } from './core/config.js';
 import { createEmployeesService } from './modules/employees/index.js';
 import { createLeaveService, registerLeaveTools } from './modules/leave/index.js';
@@ -13,7 +14,7 @@ export const DB_SCHEMA = 'hr';
 
 /** Composition root of the HR MCP server: the only place its modules are built and wired. */
 export function createHrApp(
-  config: Pick<Config, 'DATABASE_URL' | 'MCP_SERVICE_TOKEN'>,
+  config: Pick<Config, 'DATABASE_URL' | 'OIDC_ISSUER' | 'OIDC_JWKS_URL' | 'MCP_HR_AUDIENCE'>,
   logger: Logger,
   options: { now?: () => Date } = {},
 ) {
@@ -25,7 +26,13 @@ export function createHrApp(
   const app = createMcpApp({
     name: 'mcp-hr',
     logger,
-    serviceToken: config.MCP_SERVICE_TOKEN,
+    // Only tokens whose `aud` is this server's own name get in (never the API's token, never another
+    // server's): the caller's identity is what the token says and nothing else.
+    verifier: createTokenVerifier({
+      issuer: config.OIDC_ISSUER,
+      audience: config.MCP_HR_AUDIENCE,
+      jwksUrl: config.OIDC_JWKS_URL ?? defaultJwksUrl(config.OIDC_ISSUER),
+    }),
     buildServer(caller) {
       const mcp = new McpServer({ name: 'acme-hr', version: '0.1.0' });
       registerLeaveTools(mcp, { service: leave, caller, logger });

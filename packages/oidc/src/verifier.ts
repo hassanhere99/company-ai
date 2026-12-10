@@ -9,6 +9,11 @@ export const ALLOWED_ALGORITHMS = ['RS256', 'ES256'];
 /** How far clocks of the identity provider and this server may differ. */
 export const DEFAULT_CLOCK_TOLERANCE_SECONDS = 30;
 
+/** Keycloak's key endpoint under an issuer URL. The default for `OIDC_JWKS_URL` everywhere. */
+export function defaultJwksUrl(issuer: string): string {
+  return `${issuer.replace(/\/$/, '')}/protocol/openid-connect/certs`;
+}
+
 export interface TokenVerifierOptions {
   /** The `iss` the token must carry, e.g. `http://localhost:8080/realms/acme`. */
   issuer: string;

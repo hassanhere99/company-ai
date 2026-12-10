@@ -40,9 +40,22 @@ export type Prepared =
   | { ready: true; tool: RegisteredTool; args: Record<string, unknown> }
   | { ready: false; outcome: ToolOutcome };
 
+/** Where the tokens for the MCP servers come from (the identity module's token exchange). */
+export interface McpTokenProvider {
+  /** A token with `aud=<audience>` that acts as the user whose access token this is. */
+  forUser(userToken: string, audience: string, signal?: AbortSignal): Promise<string>;
+  /** A token for the API's own identity, for discovery: no user, no roles. */
+  forService(audience: string, signal?: AbortSignal): Promise<string>;
+}
+
 export interface ToolRunContext {
-  /** The person on whose behalf the call is made (sent as `X-User-Email`, a layer-4 placeholder). */
-  userEmail: string;
+  /**
+   * The access token of the request that is making the call (the confirming request's, for an
+   * approved write). It is exchanged for a token for the MCP server; it is never sent to one.
+   */
+  userToken: string;
+  /** The HTTP request id, passed on so the MCP server's logs line up with ours. */
+  requestId?: string;
   /** For write tools: makes a repeated call safe. The API uses the id of the human's approval. */
   idempotencyKey?: string;
   /** Aborted when the user's request is cancelled. */

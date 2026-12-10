@@ -60,8 +60,8 @@ export interface ChatService {
     roles: Role[];
     /** The HTTP request id, recorded with every tool decision. */
     requestId: string;
-    /** Whom tool calls act for (sent to the MCP servers as `X-User-Email`; layer-4 placeholder). */
-    userEmail: string;
+    /** This request's access token, exchanged for the MCP servers' own tokens when a tool runs. */
+    userToken: string;
     request: ChatRequest;
     /** Aborted when the client disconnects. */
     signal: AbortSignal;
@@ -76,8 +76,9 @@ export interface ChatService {
    */
   confirm(input: {
     userId: string;
-    userEmail: string;
-    /** From the CONFIRMING request's token, not from when the action was proposed. */
+    /** The CONFIRMING request's token: the one stored with a pending action is never used, there is none. */
+    userToken: string;
+    /** From the confirming request's token, not from when the action was proposed. */
     roles: Role[];
     requestId: string;
     actionId: string;
@@ -152,7 +153,7 @@ export function createChatService({
 
   const loopDeps = (input: {
     userId: string;
-    userEmail: string;
+    userToken: string;
     roles: Role[];
     requestId: string;
     conversationId: string;
@@ -171,7 +172,7 @@ export function createChatService({
   });
 
   return {
-    async start({ userId, userName, userEmail, roles, requestId, request, signal, logger }) {
+    async start({ userId, userName, userToken, roles, requestId, request, signal, logger }) {
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
       const history = request.conversationId
         ? await conversations.loadHistory(userId, conversationId)
@@ -229,7 +230,7 @@ export function createChatService({
           };
         }
         yield* runToolLoop(
-          loopDeps({ userId, userEmail, roles, requestId, conversationId, signal, logger }),
+          loopDeps({ userId, userToken, roles, requestId, conversationId, signal, logger }),
           {
             transcript: fitted.messages,
             iteration: 0,
@@ -252,7 +253,7 @@ export function createChatService({
       };
     },
 
-    async confirm({ userId, userEmail, roles, requestId, actionId, approve, signal, logger }) {
+    async confirm({ userId, userToken, roles, requestId, actionId, approve, signal, logger }) {
       if (!tools) throw AppError.notFound('Action not found');
       const consumed = await tools.pending.consume(actionId, userId);
       if (consumed.status === 'already_used') {
@@ -277,7 +278,7 @@ export function createChatService({
         events: guarded(
           (progress) =>
             runToolLoop(
-              loopDeps({ userId, userEmail, roles, requestId, conversationId, signal, logger }),
+              loopDeps({ userId, userToken, roles, requestId, conversationId, signal, logger }),
               {
                 transcript: state.data.transcript,
                 iteration: state.data.iteration,

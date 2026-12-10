@@ -99,6 +99,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -127,6 +130,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -155,6 +161,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -195,6 +204,9 @@ importers:
       '@company-ai/mcp-slack':
         specifier: workspace:*
         version: link:../apps/mcp-slack
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../packages/oidc
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(postgres@4.3.0)
@@ -213,6 +225,12 @@ importers:
 
   packages/mcp-kit:
     dependencies:
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../oidc
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.0)

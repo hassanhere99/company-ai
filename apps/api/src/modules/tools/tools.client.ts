@@ -15,11 +15,15 @@ export interface RemoteResult {
 }
 
 export interface McpConnector {
-  listTools(server: { url: string }, opts: { signal: AbortSignal }): Promise<RemoteTool[]>;
+  /** `token`: a bearer token whose audience is this server (see `McpTokenProvider`). */
+  listTools(
+    server: { url: string },
+    opts: { token: string; signal: AbortSignal },
+  ): Promise<RemoteTool[]>;
   callTool(
     server: { url: string },
     call: { name: string; arguments: Record<string, unknown> },
-    opts: { userEmail: string; signal: AbortSignal; timeoutMs: number },
+    opts: { token: string; requestId?: string; signal: AbortSignal; timeoutMs: number },
   ): Promise<RemoteResult>;
 }
 
@@ -27,19 +31,20 @@ export interface McpConnector {
  * Talk to an MCP server over Streamable HTTP. The servers are stateless, so each operation opens a
  * short-lived client (initialize, one request, close) and no session has to be kept alive.
  *
- * INSECURE PLACEHOLDER (layer 4): the service token proves "this is our API" and `X-User-Email`
- * CLAIMS who the user is. Layer 5 sends the user's own OAuth token instead.
+ * Every request carries `Authorization: Bearer <token>`, a token made for that one server. Who the
+ * caller is comes from that token alone; there is no other identity header.
  */
-export function createMcpConnector({ serviceToken }: { serviceToken: string }): McpConnector {
+export function createMcpConnector(): McpConnector {
   async function withClient<T>(
     url: string,
+    token: string,
     headers: Record<string, string>,
     signal: AbortSignal,
     body: (client: Client) => Promise<T>,
   ): Promise<T> {
     const client = new Client({ name: 'company-ai-api', version: '0.1.0' });
     const transport = new StreamableHTTPClientTransport(new URL(url), {
-      requestInit: { headers: { authorization: `Bearer ${serviceToken}`, ...headers } },
+      requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } },
     });
     try {
       await client.connect(transport, { signal });
@@ -50,8 +55,8 @@ export function createMcpConnector({ serviceToken }: { serviceToken: string }): 
   }
 
   return {
-    listTools: (server, { signal }) =>
-      withClient(server.url, {}, signal, async (client) => {
+    listTools: (server, { token, signal }) =>
+      withClient(server.url, token, {}, signal, async (client) => {
         const tools: RemoteTool[] = [];
         let cursor: string | undefined;
         do {
@@ -69,15 +74,21 @@ export function createMcpConnector({ serviceToken }: { serviceToken: string }): 
         return tools;
       }),
 
-    callTool: (server, call, { userEmail, signal, timeoutMs }) =>
-      withClient(server.url, { 'x-user-email': userEmail }, signal, async (client) => {
-        const result = await client.callTool(call, undefined, { signal, timeout: timeoutMs });
-        return {
-          isError: result.isError === true,
-          content: Array.isArray(result.content)
-            ? (result.content as { type: string; text?: string }[])
-            : [],
-        };
-      }),
+    callTool: (server, call, { token, requestId, signal, timeoutMs }) =>
+      withClient(
+        server.url,
+        token,
+        requestId ? { 'x-request-id': requestId } : {},
+        signal,
+        async (client) => {
+          const result = await client.callTool(call, undefined, { signal, timeout: timeoutMs });
+          return {
+            isError: result.isError === true,
+            content: Array.isArray(result.content)
+              ? (result.content as { type: string; text?: string }[])
+              : [],
+          };
+        },
+      ),
   };
 }

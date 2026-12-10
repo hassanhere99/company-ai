@@ -35,9 +35,11 @@ export async function runTool(
   }
 }
 
-/** The caller's email, for tools that act on "me". Discovery calls carry none. */
+/** The caller's email, for tools that act on "me". The API's discovery token carries none. */
 export function requireCallerEmail(caller: Caller): string {
   if (!caller.email)
-    throw new ToolError('This tool needs to know who is asking, and no user was sent.');
+    throw new ToolError(
+      'This tool needs to know who is asking, and the access token carries no user.',
+    );
   return caller.email;
 }

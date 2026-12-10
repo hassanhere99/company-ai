@@ -73,8 +73,8 @@ function setup(rules: FakeRule[]) {
     },
   };
   const tools = createToolsService({
-    servers: [{ name: 'hr', url: 'http://hr.invalid/mcp' }],
-    serviceToken: 'unused-in-this-test-0123',
+    servers: [{ name: 'hr', url: 'http://hr.invalid/mcp', audience: 'mcp-hr' }],
+    tokens: { forUser: () => Promise.resolve('t'), forService: () => Promise.resolve('t') },
     connector,
     redis,
     logger,

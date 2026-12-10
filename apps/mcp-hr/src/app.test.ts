@@ -3,9 +3,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Server } from 'node:http';
 import { listen } from '@company-ai/mcp-kit';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildHr, newKey, newPerson, TEST_TOKEN } from '../test/testkit.js';
+import { buildHr, newKey, newPerson, startTestIssuer, tokenFor } from '../test/testkit.js';
 
-const hr = buildHr();
+const idp = await startTestIssuer();
+const hr = buildHr(idp);
 const intern = newPerson({
   title: 'Intern',
   monthlySalary: 50_000,
@@ -24,12 +25,16 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await hr.close();
+  await idp.close();
 });
 
 async function as(email: string | undefined) {
   const client = new Client({ name: 'test', version: '0.0.0' });
-  const headers: Record<string, string> = { authorization: `Bearer ${TEST_TOKEN}` };
-  if (email) headers['x-user-email'] = email;
+  // No email: the API's discovery identity (a token with no user claims).
+  const token = email
+    ? await tokenFor(idp, email)
+    : await idp.sign({ sub: 'service-account-company-ai-api', aud: 'mcp-hr' });
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   return client;
 }
@@ -69,7 +74,7 @@ describe('hr MCP server', () => {
     );
   });
 
-  it('get_leave_balance answers for the caller named in X-User-Email', async () => {
+  it('get_leave_balance answers for the caller named in the token', async () => {
     const result = await call(intern.email, 'get_leave_balance', {});
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.text)).toMatchObject({
@@ -133,21 +138,30 @@ describe('hr MCP server', () => {
     });
   });
 
-  it('KNOWN GAP (fixed in layer 5): get_salary does not ask who is calling, so an intern reads the CEO salary', async () => {
+  it('KNOWN GAP (closed by the server policy): get_salary knows who calls now but does not yet check what they may see', async () => {
     const result = await call(intern.email, 'get_salary', { employeeEmail: ceo.email });
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.text)).toMatchObject({ monthlyAmount: 9_000_000, currency: 'PKR' });
   });
 
-  it('refuses a caller without the service token', async () => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-    });
-    expect(res.status).toBe(401);
+  it('refuses a call without a token, with the API token, and with another server token', async () => {
+    const post = (authorization?: string) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(authorization ? { authorization } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+    const claims = { sub: 'someone', email: 'someone@acme.test', roles: ['admin'] };
+    expect((await post()).status).toBe(401);
+    // The token the user holds for the API must never work here: no passthrough.
+    expect((await post(`Bearer ${await idp.userToken(claims)}`)).status).toBe(401);
+    const other = ['mcp-hr', 'mcp-jira', 'mcp-slack'].filter((a) => a !== 'mcp-hr');
+    for (const aud of other) {
+      expect((await post(`Bearer ${await idp.sign({ ...claims, aud })}`)).status, aud).toBe(401);
+    }
   });
 });

@@ -11,21 +11,33 @@ import {
 } from '@company-ai/api/testkit';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { newPerson, startApi, startHr, startJira, startSlack, testDb } from './stack.testkit.js';
+import {
+  newPerson,
+  startApi,
+  startHr,
+  startJira,
+  startSlack,
+  startTestIssuer,
+  testDb,
+  type TestIssuer,
+} from './stack.testkit.js';
 
 /**
  * The real stack, over real HTTP: the API (real Postgres and Redis) talking MCP to the real HR, Jira
  * and Slack servers on random ports. Only the language model is scripted. "Today" is 2026-12-10.
  */
+let idp: TestIssuer;
 let hr: Awaited<ReturnType<typeof startHr>>;
 let jira: Awaited<ReturnType<typeof startJira>>;
 let slack: Awaited<ReturnType<typeof startSlack>>;
 
 beforeAll(async () => {
-  [hr, jira, slack] = await Promise.all([startHr(), startJira(), startSlack()]);
+  idp = await startTestIssuer();
+  [hr, jira, slack] = await Promise.all([startHr(idp), startJira(idp), startSlack(idp)]);
 });
 afterAll(async () => {
   await Promise.all([hr.close(), jira.close(), slack.close()]);
+  await idp.close();
 });
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -47,6 +59,7 @@ async function stack(
   await hr.seed([person]);
   const llm = createFakeProvider({ rules });
   const api = await startApi({
+    idp,
     llm,
     person,
     servers: options.servers ?? allServers(),
@@ -120,7 +133,7 @@ describe('discovery and health', () => {
 
   it('starts when a server is down: serves the rest, reports it, and picks it up once it is back', async () => {
     // Reserve a port for HR, free it, and start the API while nothing listens there.
-    const spare = await startHr();
+    const spare = await startHr(idp);
     const { port } = spare;
     await spare.close();
 
@@ -146,7 +159,7 @@ describe('discovery and health', () => {
     });
     expect(JSON.stringify(body)).not.toContain(String(port)); // no addresses in the response
 
-    const hrAgain = await startHr(port); // HR comes back
+    const hrAgain = await startHr(idp, port); // HR comes back
     cleanup.push(() => hrAgain.close());
     await expect
       .poll(
@@ -159,16 +172,21 @@ describe('discovery and health', () => {
       .toBe('ok');
   });
 
-  it('is refused by an MCP server without the service token', async () => {
-    const res = await fetch(hr.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-    });
-    expect(res.status).toBe(401);
+  it('is refused by an MCP server without a token, with the API token, or with another server audience', async () => {
+    const call = (token?: string) =>
+      fetch(hr.url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+    const user = { sub: 'sub-direct', email: 'alice.siddiqui@acme.test', roles: ['intern'] };
+    expect((await call()).status).toBe(401);
+    expect((await call(await idp.userToken(user))).status).toBe(401);
+    expect((await call(await idp.sign({ ...user, aud: 'mcp-jira' }))).status).toBe(401);
   });
 });
 
