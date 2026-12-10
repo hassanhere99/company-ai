@@ -65,6 +65,7 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.           | none                        |
 | `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
 | `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
+| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).   | `audit_log`                 |
 | `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                     | none                        |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
