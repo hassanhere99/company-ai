@@ -25,6 +25,7 @@ import {
   post,
   permissiveAuth,
   recordingAudit,
+  testGuardrails,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -87,6 +88,7 @@ function build(
         toolModel: 'test-model-big',
         auth: permissiveAuth,
         audit: recordingAudit(),
+        guardrails: testGuardrails(),
         maxToolIterations: 5,
         prompts,
         rag: options.rag ?? createRagService({ db, llm, config: ragConfig }),

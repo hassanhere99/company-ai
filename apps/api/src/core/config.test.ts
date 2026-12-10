@@ -216,3 +216,34 @@ describe('loadConfig: authentication', () => {
     expect(() => loadConfig({ ...base, OIDC_ISSUER: 'acme' })).toThrow(/OIDC_ISSUER/);
   });
 });
+
+describe('loadConfig: guardrails', () => {
+  it('defaults to flag at 4, block at 8, and no LLM classifier', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      GUARDRAILS_FLAG_THRESHOLD: 4,
+      GUARDRAILS_BLOCK_THRESHOLD: 8,
+      GUARDRAILS_LLM_CLASSIFIER: 'off',
+      GUARDRAILS_CLASSIFIER_TIMEOUT_MS: 3000,
+      GUARDRAILS_CLASSIFIER_MIN_CONFIDENCE: 0.8,
+    });
+  });
+
+  it('turns the classifier on, and refuses any other value', () => {
+    expect(
+      loadConfig({ ...valid, GUARDRAILS_LLM_CLASSIFIER: 'on' }).GUARDRAILS_LLM_CLASSIFIER,
+    ).toBe('on');
+    expect(() => loadConfig({ ...valid, GUARDRAILS_LLM_CLASSIFIER: 'maybe' })).toThrow(
+      /GUARDRAILS_LLM_CLASSIFIER/,
+    );
+  });
+
+  it('a message must be flagged before it is blocked: block has to be above flag', () => {
+    expect(() =>
+      loadConfig({ ...valid, GUARDRAILS_FLAG_THRESHOLD: '8', GUARDRAILS_BLOCK_THRESHOLD: '8' }),
+    ).toThrow(/GUARDRAILS_BLOCK_THRESHOLD: must be higher than GUARDRAILS_FLAG_THRESHOLD/);
+    expect(
+      loadConfig({ ...valid, GUARDRAILS_FLAG_THRESHOLD: '3', GUARDRAILS_BLOCK_THRESHOLD: '6' })
+        .GUARDRAILS_BLOCK_THRESHOLD,
+    ).toBe(6);
+  });
+});

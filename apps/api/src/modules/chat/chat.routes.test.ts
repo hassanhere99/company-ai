@@ -33,6 +33,7 @@ import {
   post,
   permissiveAuth,
   recordingAudit,
+  testGuardrails,
 } from './chat.testkit.js';
 
 const { db, close } = createDb(TEST_DATABASE_URL);
@@ -69,6 +70,7 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
         toolModel: 'test-model-big',
         auth: permissiveAuth,
         audit: recordingAudit(),
+        guardrails: testGuardrails(),
         maxToolIterations: 5,
         prompts: options.prompts ?? realPrompts,
         rag: { retrieve: () => Promise.resolve([]) }, // retrieval has its own tests in chat.rag.test.ts
@@ -464,13 +466,17 @@ describe('layer 2: context budget', () => {
       await conversations.append(user, conv.id, { role: 'user', content });
     }
     const fake = createFakeProvider();
+    // The system message is the template plus this layer's security appendix.
     const systemTokens = Math.ceil(
-      realPrompts.render({
+      (realPrompts.render({
         company: 'Acme',
         assistantName: 'Acme Assistant',
         userName: 'Sara Khan',
         today: '2026-12-10',
-      }).text.length / 4,
+      }).text.length +
+        2 +
+        testGuardrails().newTurn().systemAppendix().length) /
+        4,
     );
     // Room for the system prompt, the new message with its (empty) context block, and about one old message.
     const blockTokens = estimateTokens(`${formatContextBlock([])}\n\nQuestion: `);

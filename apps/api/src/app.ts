@@ -11,6 +11,11 @@ import { createAuditService } from './modules/audit/index.js';
 import { createAuthService } from './modules/auth/index.js';
 import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
+import {
+  createGuardrailsService,
+  createLlmClassifier,
+  type GuardrailsService,
+} from './modules/guardrails/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
 import {
   createDevIdentity,
@@ -22,11 +27,47 @@ import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
 import { createToolsService } from './modules/tools/index.js';
 
+/**
+ * The injection checks. The optional LLM classifier is the configured small model; the heuristics
+ * need nothing. `logger` is where a classifier failure is reported.
+ */
+function createGuardrails(
+  llm: LLMProvider,
+  config: Config,
+  logger: Pick<Logger, 'warn'>,
+): GuardrailsService {
+  return createGuardrailsService({
+    thresholds: {
+      flagAt: config.GUARDRAILS_FLAG_THRESHOLD,
+      blockAt: config.GUARDRAILS_BLOCK_THRESHOLD,
+    },
+    ...(config.GUARDRAILS_LLM_CLASSIFIER === 'on'
+      ? {
+          classifier: createLlmClassifier({
+            llm,
+            model: config.MODEL_SMALL,
+            timeoutMs: config.GUARDRAILS_CLASSIFIER_TIMEOUT_MS,
+          }),
+          classifierMinConfidence: config.GUARDRAILS_CLASSIFIER_MIN_CONFIDENCE,
+        }
+      : {}),
+    logger,
+  });
+}
+
 /** The knowledge base: shared by the API (retrieval) and the ingest CLI (writing). */
-function createRag(db: Db, llm: LLMProvider, config: Config) {
+function createRag(db: Db, llm: LLMProvider, config: Config, guardrails: GuardrailsService) {
   return createRagService({
     db,
     llm,
+    // Chunks that look like injected instructions are stored but never retrieved.
+    scanChunk: (content) => {
+      const verdict = guardrails.scanContent(content);
+      return {
+        quarantine: verdict.decision === 'block',
+        reason: verdict.hits.map((h) => h.id).join(','),
+      };
+    },
     config: {
       model: config.EMBED_MODEL,
       identity: `${config.LLM_PROVIDER}:${config.EMBED_MODEL}`,
@@ -44,7 +85,10 @@ function createRag(db: Db, llm: LLMProvider, config: Config) {
 /** Just enough wiring for `pnpm rag:ingest`: a database and the embedding model, no web server. */
 export function createIngestApp(config: Config) {
   const { db, close } = createDb(config.DATABASE_URL);
-  return { rag: createRag(db, createLlmProvider(config), config), close };
+  const llm = createLlmProvider(config);
+  // Scanning a chunk is heuristic only: the classifier (and its logger) is never used here.
+  const guardrails = createGuardrails(llm, config, { warn: () => undefined });
+  return { rag: createRag(db, llm, config, guardrails), close };
 }
 
 /** Who is calling: a verified OIDC token, or (dev only) one fixed person. */
@@ -142,7 +186,8 @@ export function createApp(
   const audit = createAuditService({ db, logger });
   const conversations = createConversationsService({ db });
   const llm = overrides.llm ?? createLlmProvider(config);
-  const rag = createRag(db, llm, config);
+  const guardrails = createGuardrails(llm, config, logger);
+  const rag = createRag(db, llm, config, guardrails);
   // Reads and validates the template now: a missing or broken file stops startup.
   const prompts = createPromptsService({
     dir: resolve(config.PROMPTS_DIR),
@@ -156,6 +201,7 @@ export function createApp(
     tools,
     auth,
     audit,
+    guardrails,
     maxToolIterations: config.TOOL_MAX_ITERATIONS,
     prompts,
     rag,

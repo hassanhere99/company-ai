@@ -21,6 +21,7 @@ import {
   parseSse,
   post,
   recordingAudit,
+  testGuardrails,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -110,6 +111,7 @@ function setup(rules: FakeRule[]) {
           tools,
           auth,
           audit,
+          guardrails: testGuardrails(),
           maxToolIterations: 5,
           prompts,
           rag: { retrieve: () => Promise.resolve([]) },

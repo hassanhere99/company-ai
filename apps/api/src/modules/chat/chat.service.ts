@@ -4,12 +4,14 @@ import type { Logger } from '../../core/logger.js';
 import type { AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { ConversationsService, StoredMessage } from '../conversations/index.js';
+import type { GuardrailsService, Turn } from '../guardrails/index.js';
 import { LLMAbortedError, type LLMProvider, type Msg } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
 import type { RagService } from '../rag/index.js';
 import type { ToolsService } from '../tools/index.js';
 import { buildPrompt } from './chat.context.js';
 import { toClientError } from './chat.errors.js';
+import { recordGuardrail } from './chat.guardrails.js';
 import { ResumeStateSchema, runToolLoop, type LoopDeps, type Progress } from './chat.loop.js';
 
 export interface ChatServiceDeps {
@@ -26,8 +28,10 @@ export interface ChatServiceDeps {
   tools?: ToolsService;
   /** Which tools each role is shown (`rbac.yaml`). */
   auth: Pick<AuthService, 'canUse'>;
-  /** Where every tool-call decision is recorded. */
+  /** Where every tool-call and guardrail decision is recorded. */
   audit: Pick<AuditService, 'record'>;
+  /** Injection checks, data markers, canary, redaction (layer 6). */
+  guardrails: GuardrailsService;
   /** Most model calls one question may use while it keeps asking for tools. */
   maxToolIterations: number;
   prompts: PromptsService;
@@ -106,6 +110,7 @@ export function createChatService({
   tools,
   auth,
   audit,
+  guardrails,
   maxToolIterations,
   prompts,
   rag,
@@ -157,6 +162,7 @@ export function createChatService({
     roles: Role[];
     requestId: string;
     conversationId: string;
+    turn: Turn;
     signal: AbortSignal;
     logger: Logger;
   }): LoopDeps => ({
@@ -192,11 +198,60 @@ export function createChatService({
       const promptTrace = { version: prompt.version, hash: prompt.hash };
       /** Chunks the model was shown, in citation order. Stored with the answer. */
       let contextChunkIds: string[] = [];
+      const auditCtx = { userId, roles, requestId };
 
       async function* events(progress: Progress): AsyncGenerator<SseEvent> {
+        // Before anything else: a blocked message costs no retrieval, no embedding, no model call.
+        const verdict = await guardrails.checkInput(request.message, { signal, logger });
+        if (verdict.decision === 'block') {
+          logger.warn(
+            { conversationId, score: verdict.score, rules: verdict.rules },
+            'message blocked by the injection guardrail',
+          );
+          await recordGuardrail(audit, auditCtx, 'input', {
+            decision: 'denied',
+            reason: 'injection_blocked',
+            args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
+          });
+          // A product answer, not a failure: ordinary tokens and a `done`, not an `error` event.
+          const refusal = guardrails.refusal(request.message);
+          const saved = await conversations.append(userId, conversationId, {
+            role: 'assistant',
+            content: refusal,
+            prompt: promptTrace,
+            contextChunkIds: [],
+          });
+          for (const piece of refusal.match(/\S+\s*/g) ?? []) {
+            yield { event: 'token', data: { text: piece } };
+          }
+          yield {
+            event: 'done',
+            data: {
+              conversationId,
+              messageId: saved.id,
+              usage: { promptTokens: 0, completionTokens: 0 },
+            },
+          };
+          return;
+        }
+        const flagged = verdict.decision === 'flag';
+        if (flagged) {
+          logger.info(
+            { conversationId, score: verdict.score, rules: verdict.rules },
+            'message flagged by the injection guardrail',
+          );
+          await recordGuardrail(audit, auditCtx, 'input', {
+            decision: 'allowed',
+            reason: 'injection_flagged',
+            args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
+          });
+        }
+        const turn = guardrails.newTurn({ flagged });
+
         const retrieved = await rag.retrieve(request.message, { roles });
         const fitted = buildPrompt({
-          system: prompt.text,
+          system: `${prompt.text}\n\n${turn.systemAppendix()}`,
+          markChunk: (chunk, text) => turn.spotlight('document', chunk.sourcePath, text),
           history: history.map(toMsg),
           question: request.message,
           chunks: retrieved,
@@ -230,13 +285,14 @@ export function createChatService({
           };
         }
         yield* runToolLoop(
-          loopDeps({ userId, userToken, roles, requestId, conversationId, signal, logger }),
+          loopDeps({ userId, userToken, roles, requestId, conversationId, turn, signal, logger }),
           {
             transcript: fitted.messages,
             iteration: 0,
             usage: { promptTokens: 0, completionTokens: 0 },
             prompt: promptTrace,
             contextChunkIds,
+            guard: turn.state,
           },
           progress,
         );
@@ -278,13 +334,24 @@ export function createChatService({
         events: guarded(
           (progress) =>
             runToolLoop(
-              loopDeps({ userId, userToken, roles, requestId, conversationId, signal, logger }),
+              loopDeps({
+                userId,
+                userToken,
+                roles,
+                requestId,
+                conversationId,
+                // The same markers and canary as the request that proposed the action.
+                turn: guardrails.newTurn(state.data.guard),
+                signal,
+                logger,
+              }),
               {
                 transcript: state.data.transcript,
                 iteration: state.data.iteration,
                 usage: state.data.usage,
                 prompt: state.data.prompt,
                 contextChunkIds: state.data.contextChunkIds,
+                guard: state.data.guard,
                 resume: {
                   round: state.data.round,
                   actionId,

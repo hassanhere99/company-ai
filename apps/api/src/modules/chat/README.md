@@ -3,7 +3,7 @@
 `POST /chat`: takes a question, streams the answer as server-sent events. `POST /chat/confirm`:
 approves or rejects a write action the model proposed.
 
-- **Public API** (`index.ts`): `createChatService({ llm, conversations, model, toolModel, tools?, auth, audit, maxToolIterations, prompts, rag, persona, contextBudgetTokens, now? })`,
+- **Public API** (`index.ts`): `createChatService({ llm, conversations, model, toolModel, tools?, auth, audit, guardrails, maxToolIterations, prompts, rag, persona, contextBudgetTokens, now? })`,
   `createChatRoutes(service)`.
 - **Request**: `{ conversationId?: uuid, message: 1-4000 chars }` (`ChatRequestSchema` in
   `@company-ai/contracts`). Body limit 64 KB. Bad input is a 400, a foreign or unknown
@@ -28,6 +28,18 @@ approves or rejects a write action the model proposed.
   decision is written to `audit` (`allowed`, `denied` by `api` or `server`, `error`); proposing a
   write is not a decision yet, approving, declining or refusing it is. On `/chat/confirm` the roles are
   those of the confirming request, so a role lost in between is honoured.
+- **Guardrails, input side (layer 6)**: before retrieval and before any model call the message goes
+  through `guardrails.checkInput`. `block`: no model call; the refusal (in the user's language) streams
+  as ordinary `token` events and a `done`, it is stored as the assistant's answer, and the decision is
+  audited as `guardrail.input` / `denied` / `injection_blocked` (rule ids and score, never the text).
+  `flag`: it proceeds, is audited as `allowed` / `injection_flagged`, and the system prompt gets a
+  reminder for this turn. Every system prompt gets `turn.systemAppendix()` (marker rules, canary).
+  Untrusted text is wrapped in per-request random markers: each retrieved chunk (`rag` marks, `chat`
+  supplies the wrapper) and every MCP tool output. A tool output the heuristics block is replaced by
+  a neutral notice before the model sees it, the client's `tool_result` says it was withheld, and it is
+  audited as `guardrail.tool_output` / `denied`. Our own tool messages (refusals, unknown tool) are not
+  wrapped. The markers' boundary and the canary are stored with a pending action, so `/chat/confirm`
+  continues with the same ones.
 - **`POST /chat/confirm`** `{ actionId, approve }`: same user only. 404 for an unknown, expired or
   someone else's action, 409 if it was already answered (all before streaming). Approve runs the
   tool with `idempotencyKey = actionId` and the exact arguments the human saw, then resumes the loop
@@ -51,8 +63,10 @@ approves or rejects a write action the model proposed.
 - **Retrieval failures** end the stream with an `error` event (`knowledge_base_unavailable` when the
   embedding model changed and documents need re-ingesting, else `llm_*`). The model is never asked
   to answer without its context.
-- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `auth`, `audit`, `identity`, `core`. **Owns tables**: none.
+- **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `auth`, `audit`, `guardrails`, `identity`, `core`. **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/chat` (real Postgres, `FakeProvider`;
   `chat.rag.test.ts` ingests `infra/docs` and checks grounding, citations and ACLs;
   `chat.tools.test.ts` runs the loop against real MCP servers on random ports: read tool, confirm,
-  reject, expiry, other user, double-click race, invalid arguments, timeout, loop cap).
+  reject, expiry, other user, double-click race, invalid arguments, timeout, loop cap;
+  `chat.guardrails.test.ts`: blocked and flagged messages, the classifier failing open, a poisoned
+  document and a poisoned tool output).

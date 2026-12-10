@@ -5,7 +5,9 @@ import type { AuditEntry, AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { ConversationsService } from '../conversations/index.js';
 import type { LLMProvider, Msg, ToolCall } from '../llm/index.js';
+import type { Turn, TurnState } from '../guardrails/index.js';
 import type { ToolOutcome, ToolsService } from '../tools/index.js';
+import { recordGuardrail } from './chat.guardrails.js';
 
 /** One round of tool use: the model's reply that asked for tools, and how far we got. */
 const RoundSchema = z.object({
@@ -46,6 +48,8 @@ export const ResumeStateSchema = z.object({
   usage: z.object({ promptTokens: z.number(), completionTokens: z.number() }),
   prompt: z.object({ version: z.string(), hash: z.string() }),
   contextChunkIds: z.array(z.string()),
+  /** The markers and canary of the request that proposed the action: the system prompt in `transcript` names them. */
+  guard: z.object({ boundary: z.string(), canary: z.string(), flagged: z.boolean() }),
 });
 export type ResumeState = z.infer<typeof ResumeStateSchema>;
 
@@ -70,6 +74,8 @@ export interface LoopDeps {
   audit: Pick<AuditService, 'record'>;
   requestId: string;
   conversationId: string;
+  /** This request's data markers, canary and output guard. */
+  turn: Turn;
   signal: AbortSignal;
   logger: Logger;
 }
@@ -100,6 +106,8 @@ export interface LoopStart {
   usage: Usage;
   prompt: { version: string; hash: string };
   contextChunkIds: string[];
+  /** Stored with a pending action, so the confirmation continues with the same markers and canary. */
+  guard: TurnState;
   /** Carry on a round that stopped for a human's decision. */
   resume?: {
     round: Round;
@@ -227,6 +235,8 @@ export async function* runToolLoop(
       // The role check happens before anything else, including before asking a human to approve.
       const prepared = tools.prepare(call, (name) => deps.auth.canUse(deps.roles, name));
       let outcome: ToolOutcome;
+      /** True when the text came from an MCP server: the only text that is untrusted. */
+      let fromServer = false;
       if (!prepared.ready) {
         outcome = prepared.outcome; // forbidden, unknown tool or bad arguments
         await record(call.arguments, decisionOf(outcome, false));
@@ -245,6 +255,7 @@ export async function* runToolLoop(
           idempotencyKey: decision.actionId,
           signal,
         });
+        fromServer = true;
         await record(decision.approvedArgs, decisionOf(outcome, true));
       } else if (prepared.tool.kind === 'read') {
         outcome = await tools.run(prepared.tool, prepared.args, {
@@ -252,6 +263,7 @@ export async function* runToolLoop(
           requestId: deps.requestId,
           signal,
         });
+        fromServer = true;
         await record(prepared.args, decisionOf(outcome, true));
       } else {
         // A write: stop here and ask a human. Nothing is persisted; the state lives in Redis.
@@ -262,6 +274,7 @@ export async function* runToolLoop(
           usage,
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
+          guard: start.guard,
         };
         const { actionId, expiresAt } = await tools.pending.create({
           userId,
@@ -282,11 +295,37 @@ export async function* runToolLoop(
         return;
       }
 
+      // What an MCP server returned is untrusted: scan it, and wrap it so the model sees where it
+      // starts and ends. Our own messages (refusals, "unknown tool") are not.
+      let content = outcome.content;
+      let { summary, isError } = outcome;
+      if (fromServer) {
+        const guarded = deps.turn.guardToolOutput(call.name, outcome.content);
+        content = guarded.content;
+        if (guarded.withheld) {
+          logger.warn(
+            { conversationId, tool: call.name, rules: guarded.verdict.hits.map((h) => h.id) },
+            'tool output withheld: suspected injected instructions',
+          );
+          await recordGuardrail(deps.audit, deps, 'tool_output', {
+            decision: 'denied',
+            reason: 'injection_in_tool_output',
+            args: {
+              tool: call.name.slice(0, 100),
+              score: guarded.verdict.score,
+              rules: guarded.verdict.hits.map((h) => h.id),
+            },
+          });
+          summary =
+            'The tool output was withheld because it looked like an attempt to manipulate the assistant.';
+          isError = true;
+        }
+      }
       yield {
         event: 'tool_result',
-        data: { id: call.id, name: call.name, result: outcome.summary, isError: outcome.isError },
+        data: { id: call.id, name: call.name, result: summary, isError },
       };
-      round.results.push({ callId: call.id, name: call.name, content: outcome.content });
+      round.results.push({ callId: call.id, name: call.name, content });
     }
 
     // ---- the round is complete: store it and show the model what happened ----

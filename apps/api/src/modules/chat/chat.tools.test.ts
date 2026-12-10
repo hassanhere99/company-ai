@@ -31,6 +31,8 @@ import {
   permissiveAuth,
   post,
   recordingAudit,
+  testGuardrails,
+  withoutMarkers,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 import { fileURLToPath } from 'node:url';
@@ -136,6 +138,7 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
           tools,
           auth: permissiveAuth,
           audit: recordingAudit(),
+          guardrails: testGuardrails(),
           maxToolIterations,
           prompts,
           rag: { retrieve: () => Promise.resolve([]) },
@@ -167,8 +170,9 @@ async function startHr(extra: FakeTool[] = [], port = 0) {
   return { ...hr, server };
 }
 
+/** What the model reads from the last message: tool data, without the markers that wrap it. */
 const lastContent = (req: { messages: { content: string }[] }) =>
-  req.messages.at(-1)?.content ?? '';
+  withoutMarkers(req.messages.at(-1)?.content ?? '');
 const names = (events: SseEvent[]) => events.map((e) => e.event);
 
 /** Rules for a model that asks for the leave balance, then reads the tool result out loud. */

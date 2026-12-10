@@ -1,5 +1,5 @@
 export { createRagService, type RagConfig, type RagService } from './rag.service.js';
-export { formatContextBlock } from './rag.context.js';
+export { formatContextBlock, type MarkChunk } from './rag.context.js';
 export {
   DocumentFormatError,
   EmbeddingModelMismatchError,

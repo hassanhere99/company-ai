@@ -1,6 +1,7 @@
 import { SseEventSchema, type SseEvent } from '@company-ai/contracts';
 import { expect } from 'vitest';
 import type { AuditEntry } from '../audit/index.js';
+import { createGuardrailsService } from '../guardrails/index.js';
 
 /** The part of a Hono app these helpers need. */
 interface Requestable {
@@ -108,4 +109,20 @@ export function recordingAudit() {
       return Promise.resolve();
     },
   };
+}
+
+/** The real heuristics with the production thresholds and no classifier, so tests exercise what runs. */
+export function testGuardrails() {
+  return createGuardrailsService({
+    thresholds: { flagAt: 4, blockAt: 8 },
+    logger: { warn: () => undefined },
+  });
+}
+
+/**
+ * Text with this request's data markers removed (`<<DATA-... ...>>` and `<<END-...>>`), for a fake
+ * model that "reads" a tool result: it wants the data, not the wrapper.
+ */
+export function withoutMarkers(text: string): string {
+  return text.replace(/<<DATA-[0-9a-f]+ [^>\n]*>>\n/g, '').replace(/\n<<END-[0-9a-f]+>>/g, '');
 }

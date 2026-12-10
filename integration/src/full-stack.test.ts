@@ -8,6 +8,7 @@ import {
   confirmEvents,
   parseSse,
   post,
+  withoutMarkers,
 } from '@company-ai/api/testkit';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -83,7 +84,9 @@ const balance = async (email: string, type = 'annual') => {
   return rows[0]?.n as number;
 };
 
-const last = (req: { messages: { content: string }[] }) => req.messages.at(-1)?.content ?? '';
+/** What the model reads from the last message; tool data arrives wrapped in data markers (layer 6). */
+const last = (req: { messages: { content: string }[] }) =>
+  withoutMarkers(req.messages.at(-1)?.content ?? '');
 
 /** 25 Dec 2026 is a Friday: one working day in the 25th to 27th. */
 const christmas = {

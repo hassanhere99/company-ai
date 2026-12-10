@@ -18,6 +18,7 @@ import {
   post,
   permissiveAuth,
   recordingAudit,
+  testGuardrails,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
@@ -57,6 +58,7 @@ function build() {
         toolModel: 'big',
         auth: permissiveAuth,
         audit: recordingAudit(),
+        guardrails: testGuardrails(),
         maxToolIterations: 5,
         // The real v3 template: its renderer refuses multi-line, long or brace-containing values.
         prompts: createPromptsService({ dir: templates, version: 'v3' }),
