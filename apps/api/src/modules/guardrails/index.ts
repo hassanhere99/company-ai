@@ -25,3 +25,17 @@ export {
   type RedactOptions,
   type StreamRedactor,
 } from './guardrails.redact.js';
+export {
+  createLlmClassifier,
+  type ClassifierResult,
+  type InjectionClassifier,
+  type LlmClassifierOptions,
+} from './guardrails.classifier.js';
+export {
+  createGuardrailsService,
+  type GuardrailsDeps,
+  type GuardrailsService,
+  type InputVerdict,
+  type Turn,
+  type TurnState,
+} from './guardrails.service.js';

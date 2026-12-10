@@ -11,6 +11,17 @@ score, hits }`; `decide(score, thresholds)`; `detectReplyLanguage`, `refusalFor`
   look-alikes folded, whitespace collapsed, base64 runs of 24+ characters decoded and checked too),
   then scored by weighted rules in English, Roman Urdu/Hindi, Devanagari and Urdu script. Each rule
   counts once. Flag at 4, block at 8 by default; a hit inside decoded text adds 2.
+- **The service** (`createGuardrailsService`, wired in `app.ts`): `checkInput(text)` (heuristics, then
+  the optional LLM classifier), `scanContent(text)` (chunks and tool outputs), `refusal(text)`, and
+  `newTurn(state?)`, whose `Turn` gives the chat `systemAppendix()` (marker rules, the per-process
+  canary, a reminder when the message was flagged), `spotlight(kind, source, content)` (a per-request
+  random boundary), `guardToolOutput(tool, content)` (withholds a `block`), `outputGuard({ allowedEmails })`
+  and `leakRefusal(text)`. `Turn.state` (boundary, canary, flagged) is what a confirmation must restore.
+- **Optional LLM classifier** (`guardrails.classifier.ts`, `GUARDRAILS_LLM_CLASSIFIER=on`): the
+  configured small model with a dedicated prompt and Ollama structured output (`format`), temperature 0,
+  120 tokens, own timeout; returns `{ injection, confidence, reason }`. A confident "injection" moves
+  the decision one step (allow to flag, flag to block). Any failure or timeout keeps the heuristic
+  result and logs a warning (fails OPEN). Off by default and in tests. NOT Llama Guard (ADR 0003).
 - **Output** (`guardrails.redact.ts`, `guardrails.output.ts`): `createOutputGuard({ canary,
 allowedEmails })` wraps the model's stream. `push(delta)` returns the text that is safe to send
   now; `flush()` returns the held-back tail at the end. Stage 1 stops the stream if the canary
@@ -21,5 +32,5 @@ allowedEmails })` wraps the model's stream. `push(delta)` returns the text that 
 - **Tests as data**: `redteam.cases.ts` (attacks) and `benign.cases.ts` (legitimate texts that
   must not be blocked). Add a case there and `guardrails.eval.test.ts` runs it; it prints a
   confusion matrix and asserts at least 90% detection and zero benign blocks.
-- **Depends on**: nothing. **Owns tables**: none.
+- **Depends on**: `llm` (types, for the classifier). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/guardrails`.
