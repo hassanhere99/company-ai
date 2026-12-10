@@ -20,11 +20,14 @@ export interface FinishedSpan {
   parentSpanId: string | undefined;
   attributes: Record<string, unknown>;
   status: 'ok' | 'error' | 'unset';
+  /** Start time in milliseconds since the epoch (fractional). `spans()` is sorted by it. */
+  startedAt: number;
 }
 
 export interface InMemoryTelemetry {
   /** One tracer per service. They share the exporter, so spans of several "processes" end up together. */
   tracerFor(service: string, options?: { captureContent?: boolean }): Tracer;
+  /** Finished spans, in the order they began. */
   spans(): FinishedSpan[];
   byName(name: string | RegExp): FinishedSpan[];
   reset(): void;
@@ -36,16 +39,26 @@ export interface InMemoryTelemetry {
  */
 export function createInMemoryTelemetry(): InMemoryTelemetry {
   const exporter = new InMemorySpanExporter();
+  /** Parents before children, so a tie on the clock still reads in call order. */
+  const byStart = (all: FinishedSpan[]): FinishedSpan[] => {
+    const parent = new Map(all.map((s) => [s.spanId, s.parentSpanId]));
+    const depth = (id: string | undefined): number =>
+      id === undefined || !parent.has(id) ? 0 : 1 + depth(parent.get(id));
+    return all.sort((a, b) => a.startedAt - b.startedAt || depth(a.spanId) - depth(b.spanId));
+  };
   const spans = (): FinishedSpan[] =>
-    exporter.getFinishedSpans().map((s) => ({
-      name: s.name,
-      service: serviceOf(s.resource.attributes['service.name']),
-      traceId: s.spanContext().traceId,
-      spanId: s.spanContext().spanId,
-      parentSpanId: s.parentSpanContext?.spanId,
-      attributes: { ...s.attributes } as Attributes,
-      status: statusOf(s.status.code),
-    }));
+    byStart(
+      exporter.getFinishedSpans().map((s) => ({
+        name: s.name,
+        service: serviceOf(s.resource.attributes['service.name']),
+        traceId: s.spanContext().traceId,
+        spanId: s.spanContext().spanId,
+        parentSpanId: s.parentSpanContext?.spanId,
+        attributes: { ...s.attributes } as Attributes,
+        status: statusOf(s.status.code),
+        startedAt: s.startTime[0] * 1000 + s.startTime[1] / 1e6,
+      })),
+    );
   return {
     tracerFor: (service, options = {}) => {
       return createSdkTracer({

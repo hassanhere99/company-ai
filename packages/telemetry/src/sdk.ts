@@ -60,6 +60,9 @@ class SdkSpanImpl implements Span {
   get traceId() {
     return this.raw.spanContext().traceId;
   }
+  get capturesContent() {
+    return this.capture;
+  }
   setAttributes(attributes: Attributes) {
     this.raw.setAttributes(clean(attributes));
   }

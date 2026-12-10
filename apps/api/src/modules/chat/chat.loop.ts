@@ -1,6 +1,7 @@
 import type { Role, SseEvent, Usage } from '@company-ai/contracts';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.js';
+import { genai, type Span } from '../../core/telemetry.js';
 import type { AuditEntry, AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { ConversationsService } from '../conversations/index.js';
@@ -17,7 +18,7 @@ import {
   type ModelTier,
   type RouteDecision,
 } from '../router/index.js';
-import type { Turn, TurnState } from '../guardrails/index.js';
+import { redactText, type Turn, type TurnState } from '../guardrails/index.js';
 import type { ToolOutcome, ToolsService } from '../tools/index.js';
 import { recordGuardrail } from './chat.guardrails.js';
 
@@ -104,6 +105,10 @@ export interface LoopDeps {
   turn: Turn;
   signal: AbortSignal;
   logger: Logger;
+  /** The request's root span: model calls, tool calls and the output guard are its children. */
+  span: Span;
+  /** `gen_ai.provider.name` of the model spans (`ollama`, `fake`). */
+  providerName?: string | undefined;
 }
 
 type Decision = Pick<AuditEntry, 'decision' | 'decidedBy' | 'reason'>;
@@ -333,6 +338,46 @@ export function whoWroteIt(
   };
 }
 
+/** Close the span of one model call: the GenAI usage attributes, and (opt-in, redacted) the text. */
+function endModelSpan(
+  span: Span,
+  call: {
+    attempt: ModelAttempt;
+    outcome: ModelCallInfo['outcome'];
+    model: string;
+    transcript: Msg[];
+    answer: string;
+  },
+): void {
+  const { attempt } = call;
+  span.setAttributes({
+    [genai.RESPONSE_MODEL]: call.model,
+    [genai.USAGE_INPUT_TOKENS]: attempt.usage.promptTokens,
+    [genai.USAGE_OUTPUT_TOKENS]: attempt.usage.completionTokens,
+    [genai.RESPONSE_FINISH_REASONS]: [
+      attempt.error ? 'error' : attempt.calls.length > 0 ? 'tool_calls' : 'stop',
+    ],
+    'llm.outcome': call.outcome,
+    'llm.latency_ms': attempt.latencyMs,
+  });
+  // Off by default. With OTEL_CAPTURE_CONTENT (never in production) the text is added, redacted and
+  // cut. The system prompt is left out: it holds this process's canary.
+  if (span.capturesContent) {
+    span.setContent({
+      [genai.INPUT_MESSAGES]: JSON.stringify(
+        call.transcript
+          .filter((m) => m.role !== 'system')
+          .map((m) => ({ role: m.role, content: redactText(m.content).text.slice(0, 1500) })),
+      ),
+      [genai.OUTPUT_MESSAGES]: JSON.stringify([
+        { role: 'assistant', content: redactText(call.answer).text.slice(0, 2000) },
+      ]),
+    });
+  }
+  if (attempt.error) span.fail(attempt.error);
+  span.end();
+}
+
 const DECLINED =
   'The user declined this action. It was NOT carried out. Do not try it again unless they ask; ' +
   'acknowledge it briefly and ask if they want something else.';
@@ -396,22 +441,48 @@ export async function* runToolLoop(
         // Set before the call: a partial answer saved after a failure still names its model.
         progress.model = model;
         progress.tier = tier;
-        attempt = yield* callModel(
-          deps,
-          transcript,
-          {
-            model,
-            offered,
-            // Where retrieval found strong context, "I don't know" from the small model is a failure.
-            // Tokens cannot be taken back once sent, so the start of such an answer is held until it
-            // is clear it is not a refusal.
-            ...(mayEscalate && deps.strongContext
-              ? { hold: { chars: REFUSAL_OPENING_CHARS, isRefusal: looksLikeNoAnswer } }
-              : {}),
-          },
-          progress,
-        );
+        // One span per model call, escalation retries included. GenAI semantic conventions: the span
+        // is named `<operation> <model>` and carries the model and token counts, never the text.
+        const llmSpan = deps.span.child(`${genai.OPERATION_CHAT} ${model}`, {
+          [genai.OPERATION_NAME]: genai.OPERATION_CHAT,
+          [genai.PROVIDER_NAME]: deps.providerName,
+          [genai.REQUEST_MODEL]: model,
+          'llm.route': tier,
+          'llm.route_reason': reason,
+          'llm.escalated': escalated,
+          'llm.tools_offered': offered.length,
+          'llm.iteration': iteration,
+        });
+        try {
+          attempt = yield* callModel(
+            deps,
+            transcript,
+            {
+              model,
+              offered,
+              // Where retrieval found strong context, "I don't know" from the small model is a failure.
+              // Tokens cannot be taken back once sent, so the start of such an answer is held until it
+              // is clear it is not a refusal.
+              ...(mayEscalate && deps.strongContext
+                ? { hold: { chars: REFUSAL_OPENING_CHARS, isRefusal: looksLikeNoAnswer } }
+                : {}),
+            },
+            progress,
+          );
+        } catch (err) {
+          // The client left (or something unexpected broke): the span still ends, marked failed.
+          llmSpan.fail(err);
+          llmSpan.end();
+          throw err;
+        }
         const outcome = outcomeOf(attempt, deps.strongContext, progress.partialAnswer);
+        endModelSpan(llmSpan, {
+          attempt,
+          outcome,
+          model,
+          transcript,
+          answer: progress.partialAnswer,
+        });
         await deps.onModelCall({
           model,
           tier,
@@ -441,6 +512,13 @@ export async function* runToolLoop(
       // What the small model wrote was held: release it now (the same pieces, in the same order).
       for (const piece of attempt.held) yield { event: 'token', data: { text: piece } };
       const redacted = Object.entries(attempt.redactions).filter(([, n]) => n > 0);
+      deps.span
+        .child('guardrails.output', {
+          'guardrails.redactions': redacted.reduce((sum, [, n]) => sum + n, 0),
+          'guardrails.redaction_kinds': redacted.map(([kind]) => kind),
+          'guardrails.canary_leak': attempt.leaked,
+        })
+        .end();
       if (redacted.length > 0) {
         await recordGuardrail(deps.audit, deps, 'output', {
           decision: 'allowed',
@@ -502,121 +580,150 @@ export async function* runToolLoop(
     for (; round.index < round.calls.length; round.index++) {
       const call = round.calls[round.index];
       if (!call || !tools) break;
-      // Set only for the one call that a human just decided on.
-      const decision =
-        roundResume && round.index === roundResume.round.index ? roundResume : undefined;
-      if (!decision) {
-        yield {
-          event: 'tool_call',
-          data: { id: call.id, name: call.name, arguments: call.arguments },
-        };
-      }
-
-      const record = (args: Record<string, unknown>, decided: Decision) =>
-        deps.audit.record({
-          userSub: userId,
-          userRoles: deps.roles,
-          tool: call.name.slice(0, 100),
-          args,
-          requestId: deps.requestId,
-          ...(deps.traceId ? { traceId: deps.traceId } : {}),
-          ...decided,
-        });
-
-      // The role check happens before anything else, including before asking a human to approve.
-      const prepared = tools.prepare(call, (name) => deps.auth.canUse(deps.roles, name));
-      let outcome: ToolOutcome;
-      /** True when the text came from an MCP server: the only text that is untrusted. */
-      let fromServer = false;
-      if (!prepared.ready) {
-        outcome = prepared.outcome; // forbidden, unknown tool or bad arguments
-        await record(call.arguments, decisionOf(outcome, false));
-      } else if (decision && !decision.approved) {
-        outcome = { content: DECLINED, isError: true, summary: 'You declined this action.' };
-        await record(decision.approvedArgs, {
-          decision: 'denied',
-          decidedBy: 'api',
-          reason: 'user_declined',
-        });
-      } else if (decision) {
-        // Run exactly what the human approved, with their approval's id as the idempotency key.
-        outcome = await tools.run(prepared.tool, decision.approvedArgs, {
-          userToken: deps.userToken,
-          requestId: deps.requestId,
-          idempotencyKey: decision.actionId,
-          signal,
-        });
-        fromServer = true;
-        await record(decision.approvedArgs, decisionOf(outcome, true));
-      } else if (prepared.tool.kind === 'read') {
-        outcome = await tools.run(prepared.tool, prepared.args, {
-          userToken: deps.userToken,
-          requestId: deps.requestId,
-          signal,
-        });
-        fromServer = true;
-        await record(prepared.args, decisionOf(outcome, true));
-      } else {
-        // A write: stop here and ask a human. Nothing is persisted; the state lives in Redis.
-        const state: ResumeState = {
-          transcript,
-          round,
-          iteration,
-          usage,
-          prompt: start.prompt,
-          contextChunkIds: start.contextChunkIds,
-          guard: start.guard,
-        };
-        const { actionId, expiresAt } = await tools.pending.create({
-          userId,
-          conversationId,
-          tool: prepared.tool.name,
-          args: prepared.args,
-          payload: state,
-        });
-        yield {
-          event: 'confirmation_required',
-          data: {
-            actionId,
-            tool: prepared.tool.name,
-            argsSummary: tools.summarizeArgs(prepared.args),
-            expiresAt: expiresAt.toISOString(),
-          },
-        };
-        return;
-      }
-
-      // What an MCP server returned is untrusted: scan it, and wrap it so the model sees where it
-      // starts and ends. Our own messages (refusals, "unknown tool") are not.
-      let content = outcome.content;
-      let { summary, isError } = outcome;
-      if (fromServer) {
-        const guarded = deps.turn.guardToolOutput(call.name, outcome.content);
-        content = guarded.content;
-        if (guarded.withheld) {
-          logger.warn(
-            { conversationId, tool: call.name, rules: guarded.verdict.hits.map((h) => h.id) },
-            'tool output withheld: suspected injected instructions',
-          );
-          await recordGuardrail(deps.audit, deps, 'tool_output', {
-            decision: 'denied',
-            reason: 'injection_in_tool_output',
-            args: {
-              tool: call.name.slice(0, 100),
-              score: guarded.verdict.score,
-              rules: guarded.verdict.hits.map((h) => h.id),
-            },
-          });
-          summary =
-            'The tool output was withheld because it looked like an attempt to manipulate the assistant.';
-          isError = true;
+      // One span per tool call, GenAI `execute_tool`: the tool, the decision, and the headers that let
+      // the MCP server's own spans join this trace. Arguments and results are never attributes.
+      const toolSpan = deps.span.child(`${genai.OPERATION_EXECUTE_TOOL} ${call.name}`, {
+        [genai.OPERATION_NAME]: genai.OPERATION_EXECUTE_TOOL,
+        [genai.TOOL_NAME]: call.name,
+        [genai.TOOL_CALL_ID]: call.id,
+        [genai.TOOL_TYPE]: 'function',
+        'tool.kind': tools.kindOf(call.name),
+        'tool.resumed_after_approval':
+          roundResume !== undefined && round.index === roundResume.round.index,
+      });
+      try {
+        // Set only for the one call that a human just decided on.
+        const decision =
+          roundResume && round.index === roundResume.round.index ? roundResume : undefined;
+        if (!decision) {
+          yield {
+            event: 'tool_call',
+            data: { id: call.id, name: call.name, arguments: call.arguments },
+          };
         }
+
+        const record = (args: Record<string, unknown>, decided: Decision) => {
+          toolSpan.setAttributes({
+            'tool.decision': decided.decision,
+            'tool.decided_by': decided.decidedBy,
+            'tool.reason': decided.reason,
+          });
+          if (decided.decision === 'error') toolSpan.fail(decided.reason ?? 'tool_error');
+          return deps.audit.record({
+            userSub: userId,
+            userRoles: deps.roles,
+            tool: call.name.slice(0, 100),
+            args,
+            requestId: deps.requestId,
+            ...(deps.traceId ? { traceId: deps.traceId } : {}),
+            ...decided,
+          });
+        };
+
+        // The role check happens before anything else, including before asking a human to approve.
+        const prepared = tools.prepare(call, (name) => deps.auth.canUse(deps.roles, name));
+        let outcome: ToolOutcome;
+        /** True when the text came from an MCP server: the only text that is untrusted. */
+        let fromServer = false;
+        if (!prepared.ready) {
+          outcome = prepared.outcome; // forbidden, unknown tool or bad arguments
+          await record(call.arguments, decisionOf(outcome, false));
+        } else if (decision && !decision.approved) {
+          outcome = { content: DECLINED, isError: true, summary: 'You declined this action.' };
+          await record(decision.approvedArgs, {
+            decision: 'denied',
+            decidedBy: 'api',
+            reason: 'user_declined',
+          });
+        } else if (decision) {
+          // Run exactly what the human approved, with their approval's id as the idempotency key.
+          outcome = await tools.run(prepared.tool, decision.approvedArgs, {
+            userToken: deps.userToken,
+            requestId: deps.requestId,
+            idempotencyKey: decision.actionId,
+            traceHeaders: toolSpan.propagationHeaders(),
+            signal,
+          });
+          fromServer = true;
+          await record(decision.approvedArgs, decisionOf(outcome, true));
+        } else if (prepared.tool.kind === 'read') {
+          outcome = await tools.run(prepared.tool, prepared.args, {
+            userToken: deps.userToken,
+            requestId: deps.requestId,
+            traceHeaders: toolSpan.propagationHeaders(),
+            signal,
+          });
+          fromServer = true;
+          await record(prepared.args, decisionOf(outcome, true));
+        } else {
+          // A write: stop here and ask a human. Nothing is persisted; the state lives in Redis.
+          const state: ResumeState = {
+            transcript,
+            round,
+            iteration,
+            usage,
+            prompt: start.prompt,
+            contextChunkIds: start.contextChunkIds,
+            guard: start.guard,
+          };
+          const { actionId, expiresAt } = await tools.pending.create({
+            userId,
+            conversationId,
+            tool: prepared.tool.name,
+            args: prepared.args,
+            payload: state,
+          });
+          toolSpan.setAttributes({ 'tool.decision': 'confirmation_required' });
+          yield {
+            event: 'confirmation_required',
+            data: {
+              actionId,
+              tool: prepared.tool.name,
+              argsSummary: tools.summarizeArgs(prepared.args),
+              expiresAt: expiresAt.toISOString(),
+            },
+          };
+          return;
+        }
+
+        // What an MCP server returned is untrusted: scan it, and wrap it so the model sees where it
+        // starts and ends. Our own messages (refusals, "unknown tool") are not.
+        let content = outcome.content;
+        let { summary, isError } = outcome;
+        if (fromServer) {
+          const guarded = deps.turn.guardToolOutput(call.name, outcome.content);
+          content = guarded.content;
+          if (guarded.withheld) {
+            logger.warn(
+              { conversationId, tool: call.name, rules: guarded.verdict.hits.map((h) => h.id) },
+              'tool output withheld: suspected injected instructions',
+            );
+            toolSpan.setAttributes({
+              'guardrails.tool_output': 'withheld',
+              'guardrails.rule_ids': guarded.verdict.hits.map((h) => h.id),
+            });
+            await recordGuardrail(deps.audit, deps, 'tool_output', {
+              decision: 'denied',
+              reason: 'injection_in_tool_output',
+              args: {
+                tool: call.name.slice(0, 100),
+                score: guarded.verdict.score,
+                rules: guarded.verdict.hits.map((h) => h.id),
+              },
+            });
+            summary =
+              'The tool output was withheld because it looked like an attempt to manipulate the assistant.';
+            isError = true;
+          }
+        }
+        yield {
+          event: 'tool_result',
+          data: { id: call.id, name: call.name, result: summary, isError },
+        };
+        round.results.push({ callId: call.id, name: call.name, content });
+      } finally {
+        toolSpan.end();
       }
-      yield {
-        event: 'tool_result',
-        data: { id: call.id, name: call.name, result: summary, isError },
-      };
-      round.results.push({ callId: call.id, name: call.name, content });
     }
 
     // ---- the round is complete: store it and show the model what happened ----

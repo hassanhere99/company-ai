@@ -1,7 +1,7 @@
 import { createTracerFromEnv, type Tracer } from '@company-ai/telemetry';
 import type { Config } from './config.js';
 
-export { noopTracer, type Span, type Tracer } from '@company-ai/telemetry';
+export { genai, noopTracer, withSpan, type Span, type Tracer } from '@company-ai/telemetry';
 
 /** The service name on every span this process exports. */
 export const API_SERVICE_NAME = 'company-ai-api';

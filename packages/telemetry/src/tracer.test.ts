@@ -13,7 +13,7 @@ describe('tracer', () => {
     const child = root.child('child', { b: 'x' });
     child.end();
     root.end();
-    const [c, r] = t.spans();
+    const [r, c] = t.spans();
     expect(c?.parentSpanId).toBe(r?.spanId);
     expect(c?.traceId).toBe(r?.traceId);
     expect(r?.attributes).toEqual({ a: 1 });
@@ -30,7 +30,7 @@ describe('tracer', () => {
     const server = mcp.startSpan('server', { parent: mcp.extract(headers) });
     server.end();
     call.end();
-    const [s, c] = t.spans();
+    const [c, s] = t.spans();
     expect(s?.traceId).toBe(c?.traceId);
     expect(s?.parentSpanId).toBe(c?.spanId);
     expect(s?.service).toBe('mcp');

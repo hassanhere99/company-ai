@@ -251,7 +251,13 @@ export function createToolsService(deps: ToolsServiceDeps): ToolsService {
         const result = await connector.callTool(
           server.config,
           { name: tool.remoteName, arguments: sent },
-          { token, requestId: ctx.requestId, signal, timeoutMs: deps.timeoutMs },
+          {
+            token,
+            requestId: ctx.requestId,
+            ...(ctx.traceHeaders ? { traceHeaders: ctx.traceHeaders } : {}),
+            signal,
+            timeoutMs: deps.timeoutMs,
+          },
         );
         const text = textOf(result.content);
         const failure = result.isError

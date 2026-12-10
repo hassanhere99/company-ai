@@ -81,6 +81,15 @@ approves or rejects a write action the model proposed.
   context exists, so a refusal or empty answer can be retried once on the big model before the client
   saw anything. Every model call and every hit writes a `llm_calls` row. `/chat/confirm` takes the same
   lock. A follow-up turn, a tool turn, flagged input or an interrupted answer is never cached.
+- **Layer 8 spans** (`chat.service.ts`, `chat.loop.ts`): `start()`/`confirm()` receive the request's root
+  span and hang one child per step under it: `identity`, `limits`, `guardrails.input`, `cache.lookup`,
+  `rag.retrieve`, `router`, one `chat <model>` per model call (an escalation is a second one),
+  `execute_tool <name>` per tool call (its `traceparent` goes to the MCP server), `guardrails.output`,
+  `cache.store`. The model and tool spans use the OpenTelemetry GenAI attribute names. A span holds
+  facts (cache result, route and reason, top score and chunk ids, rule ids, decisions), never the
+  question, the answer, a name or an email; `OTEL_CAPTURE_CONTENT` adds redacted text locally only.
+  The trace id is stored on the messages, `llm_calls` rows and audit rows the turn writes, together
+  with the model and router tier on assistant messages. Test: `chat.spans.test.ts`, `chat.trace-ids.test.ts`.
 - **Depends on**: `llm`, `conversations`, `prompts`, `rag`, `tools`, `auth`, `audit`, `guardrails`, `cache`, `router`, `usage`, `limits`, `identity`, `core`. **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/chat` (real Postgres, `FakeProvider`;
   `chat.rag.test.ts` ingests `infra/docs` and checks grounding, citations and ACLs;

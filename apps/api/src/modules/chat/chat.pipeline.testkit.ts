@@ -103,6 +103,16 @@ const connector: McpConnector = {
         readOnlyHint: true,
       },
       {
+        name: 'get_salary',
+        description: 'The salary of an employee',
+        inputSchema: {
+          type: 'object',
+          properties: { employeeEmail: { type: 'string' } },
+          required: ['employeeEmail'],
+        },
+        readOnlyHint: true,
+      },
+      {
         name: 'apply_leave',
         description: 'Apply for leave',
         inputSchema: {
@@ -173,6 +183,7 @@ export async function buildPipeline(o: PipelineOptions) {
   });
   const service = createChatService({
     llm: o.llm,
+    providerName: 'fake',
     conversations,
     smallModel: models.small,
     bigModel: models.big,

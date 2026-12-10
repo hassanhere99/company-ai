@@ -19,6 +19,8 @@ export interface RemoteParent {
 export interface Span {
   /** The 32 hex characters of the trace this span belongs to; undefined when tracing is off. */
   readonly traceId: string | undefined;
+  /** True when `setContent` records anything. Lets a caller skip the work of redacting text for nothing. */
+  readonly capturesContent: boolean;
   setAttributes(attributes: Attributes): void;
   /**
    * Attach text (a question, an answer) for local debugging. Does nothing unless the tracer was
@@ -56,6 +58,7 @@ export interface Tracer {
 
 const NOOP_SPAN: Span = {
   traceId: undefined,
+  capturesContent: false,
   setAttributes: () => undefined,
   setContent: () => undefined,
   fail: () => undefined,

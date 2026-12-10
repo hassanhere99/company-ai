@@ -58,6 +58,11 @@ export interface ToolRunContext {
   requestId?: string;
   /** For write tools: makes a repeated call safe. The API uses the id of the human's approval. */
   idempotencyKey?: string;
+  /**
+   * `traceparent` (and `tracestate`) of the tool call's span: sent to the MCP server, whose own spans
+   * (auth, policy decision, database) then join this trace.
+   */
+  traceHeaders?: Record<string, string>;
   /** Aborted when the user's request is cancelled. */
   signal?: AbortSignal;
 }

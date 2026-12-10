@@ -229,6 +229,7 @@ export function createApp(
   });
   const chat = createChatService({
     llm,
+    providerName: config.LLM_PROVIDER,
     conversations,
     smallModel: config.MODEL_SMALL,
     bigModel: config.MODEL_BIG,

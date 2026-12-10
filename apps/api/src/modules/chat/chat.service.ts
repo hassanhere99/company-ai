@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ChatRequest, Role, SseEvent } from '@company-ai/contracts';
 import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
-import type { Span } from '../../core/telemetry.js';
+import { withSpan, type Span } from '../../core/telemetry.js';
 import type { AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { CacheLookup, CacheService } from '../cache/index.js';
@@ -37,6 +37,8 @@ import { replayThroughGuard } from './chat.replay.js';
 
 export interface ChatServiceDeps {
   llm: LLMProvider;
+  /** `gen_ai.provider.name` of the model spans: `ollama`, `fake`. */
+  providerName?: string;
   conversations: ConversationsService;
   /** `MODEL_SMALL`: answers the turns the router sends to the small tier. Is never shown tools. */
   smallModel: string;
@@ -141,6 +143,7 @@ function toMsg(m: StoredMessage): Msg {
 }
 
 export function createChatService({
+  providerName,
   conversations,
   smallModel,
   bigModel,
@@ -251,6 +254,7 @@ export function createChatService({
     };
 
   const loopDeps = (input: {
+    span: Span;
     userId: string;
     userToken: string;
     roles: Role[];
@@ -270,6 +274,7 @@ export function createChatService({
     smallModel,
     bigModel,
     maxIterations: maxToolIterations,
+    providerName,
     auth,
     audit,
     onModelCall: modelCallRecorder(input),
@@ -291,10 +296,22 @@ export function createChatService({
     }) {
       const traceId = span.traceId;
       // Before any work: a user over their limit costs a Redis call, not a database or a model call.
-      await limits?.checkRequest(userId);
-      const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
-      // One turn at a time: a second concurrent turn in this conversation gets a 409 here.
-      const lock = await limits?.lockConversation(userId, conversationId);
+      // One turn at a time: a second concurrent turn in this conversation gets a 409 at the lock.
+      const limitsSpan = span.child('limits', { 'limits.enabled': limits !== undefined });
+      let conversationId: string;
+      let lock: Lock | undefined;
+      try {
+        await limits?.checkRequest(userId);
+        conversationId = request.conversationId ?? (await conversations.create(userId)).id;
+        lock = await limits?.lockConversation(userId, conversationId);
+        limitsSpan.setAttributes({ 'limits.result': 'allowed' });
+      } catch (err) {
+        limitsSpan.setAttributes({ 'limits.result': err instanceof AppError ? err.code : 'error' });
+        limitsSpan.fail(err);
+        throw err;
+      } finally {
+        limitsSpan.end();
+      }
       try {
         const history = request.conversationId
           ? await conversations.loadHistory(userId, conversationId)
@@ -327,7 +344,17 @@ export function createChatService({
           const startedAt = performance.now();
           // Before anything else: a blocked message costs no cache lookup, no retrieval, no model call,
           // and is never stored or served from the cache.
-          const verdict = await guardrails.checkInput(request.message, { signal, logger });
+          const verdict = await withSpan(span, 'guardrails.input', undefined, async (s) => {
+            const v = await guardrails.checkInput(request.message, { signal, logger });
+            s.setAttributes({
+              'guardrails.decision': v.decision,
+              'guardrails.score': v.score,
+              'guardrails.rule_ids': v.rules,
+              'guardrails.classifier': v.classifier,
+              'guardrails.language': v.language,
+            });
+            return v;
+          });
           if (verdict.decision === 'block') {
             logger.warn(
               { conversationId, score: verdict.score, rules: verdict.rules },
@@ -396,13 +423,26 @@ export function createChatService({
               logger.warn({ err }, 'knowledge base generation unavailable: not using the cache');
             }
           }
+          const cacheSpan = span.child('cache.lookup');
           if (cache && scope) {
-            lookup = await cache.service.lookup({
-              ...scope,
-              message: request.message,
-              models: [...new Set([smallModel, bigModel])],
-              signal,
+            try {
+              lookup = await cache.service.lookup({
+                ...scope,
+                message: request.message,
+                models: [...new Set([smallModel, bigModel])],
+                signal,
+              });
+            } catch (err) {
+              cacheSpan.fail(err);
+              cacheSpan.end();
+              throw err;
+            }
+            cacheSpan.setAttributes({
+              'cache.result': lookup.hit ? lookup.hit.kind : 'miss',
+              'cache.similarity': lookup.hit?.similarity,
+              'cache.semantic_embedded': lookup.queryEmbedding !== undefined,
             });
+            cacheSpan.end();
             if (lookup.hit) {
               const { hit } = lookup;
               logger.info(
@@ -447,11 +487,37 @@ export function createChatService({
             }
           }
           const cacheResult = scope ? 'miss' : 'skipped';
+          if (!scope) {
+            cacheSpan.setAttributes({
+              'cache.result': 'skipped',
+              'cache.skipped_because': !cache
+                ? 'disabled'
+                : flagged
+                  ? 'flagged_input'
+                  : history.length > 0
+                    ? 'follow_up'
+                    : 'generation_unavailable',
+            });
+            cacheSpan.end();
+          }
 
-          const retrieved = await rag.retrieve(request.message, {
-            roles,
-            ...(lookup.queryEmbedding ? { queryEmbedding: lookup.queryEmbedding } : {}),
-          });
+          const retrieved = await withSpan(
+            span,
+            'rag.retrieve',
+            { 'rag.roles': roles },
+            async (s) => {
+              const chunks = await rag.retrieve(request.message, {
+                roles,
+                ...(lookup.queryEmbedding ? { queryEmbedding: lookup.queryEmbedding } : {}),
+              });
+              s.setAttributes({
+                'rag.chunk_count': chunks.length,
+                'rag.top_score': chunks.reduce((best, c) => Math.max(best, c.score), 0),
+                'rag.chunk_ids': chunks.map((c) => c.chunkId),
+              });
+              return chunks;
+            },
+          );
 
           // ---- the router: which model answers this turn
           const retrieval = {
@@ -460,6 +526,7 @@ export function createChatService({
           };
           const shown = (tools?.definitions() ?? []).filter((d) => auth.canUse(roles, d.name));
           const reads = shown.filter((d) => tools?.kindOf(d.name) === 'read').length;
+          const routerSpan = span.child('router');
           const decision = route(
             {
               message: request.message,
@@ -469,6 +536,14 @@ export function createChatService({
             },
             routerConfig,
           );
+          routerSpan.setAttributes({
+            'router.model': decision.model,
+            'router.reason': decision.reason,
+            'router.tools_shown': shown.length,
+            'router.top_score': retrieval.topScore,
+            'router.history_messages': history.length,
+          });
+          routerSpan.end();
           logger.info(
             { conversationId, model: decision.model, reason: decision.reason, ...retrieval },
             'routed',
@@ -507,6 +582,7 @@ export function createChatService({
           for (const citation of citations) yield { event: 'citation', data: citation };
           yield* runToolLoop(
             loopDeps({
+              span,
               userId,
               userToken,
               roles,
@@ -533,6 +609,7 @@ export function createChatService({
 
           // ---- the answer is out: store it if (and only if) it may be shared
           if (cache && scope && progress.model) {
+            const storeSpan = span.child('cache.store');
             const stored = await cache.service.store({
               ...scope,
               message: request.message,
@@ -554,6 +631,11 @@ export function createChatService({
               },
               ...(lookup.queryEmbedding ? { queryEmbedding: lookup.queryEmbedding } : {}),
             });
+            storeSpan.setAttributes({
+              'cache.stored': stored.cacheable && !('failed' in stored),
+              'cache.not_cacheable_reason': stored.cacheable ? undefined : stored.reason,
+            });
+            storeSpan.end();
             logger.debug({ conversationId, stored }, 'cache store decision');
           }
         }
@@ -589,7 +671,17 @@ export function createChatService({
     }) {
       const traceId = span.traceId;
       if (!tools) throw AppError.notFound('Action not found');
-      await limits?.checkRequest(userId);
+      const limitsSpan = span.child('limits', { 'limits.enabled': limits !== undefined });
+      try {
+        await limits?.checkRequest(userId);
+        limitsSpan.setAttributes({ 'limits.result': 'allowed' });
+      } catch (err) {
+        limitsSpan.setAttributes({ 'limits.result': err instanceof AppError ? err.code : 'error' });
+        limitsSpan.fail(err);
+        throw err;
+      } finally {
+        limitsSpan.end();
+      }
       // The same lock as a new message in that conversation: an approval must not run while a turn is
       // still writing history. Peeked first, because consuming the action and then being refused
       // the lock would lose the action.
@@ -624,6 +716,7 @@ export function createChatService({
               (progress) =>
                 runToolLoop(
                   loopDeps({
+                    span,
                     userId,
                     userToken,
                     roles,
