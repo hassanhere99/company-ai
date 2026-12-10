@@ -1,4 +1,5 @@
 import { RoleSchema } from '@company-ai/contracts';
+import { telemetryEnvShape, telemetryProblems } from '@company-ai/telemetry';
 import { z } from 'zod';
 
 /**
@@ -209,8 +210,18 @@ const EnvSchema = z
     RBAC_FILE: z.string().min(1).default('src/modules/auth/rbac.yaml'),
     /** Directory of static files served at `/` (the chat page). Unset = serve nothing. */
     WEB_DIR: z.string().min(1).optional(),
+    /**
+     * Layer 8, tracing. OTEL_ENABLED, OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_CAPTURE_CONTENT (see
+     * `@company-ai/telemetry`), plus where the Jaeger UI is, so the admin trace endpoint can link to a
+     * trace.
+     */
+    ...telemetryEnvShape,
+    JAEGER_UI_URL: z.url().default('http://localhost:16686'),
   })
   .superRefine((env, ctx) => {
+    for (const message of telemetryProblems(env)) {
+      ctx.addIssue({ code: 'custom', path: ['OTEL_CAPTURE_CONTENT'], message });
+    }
     // Dev mode trusts everyone. It must never be reachable in production, even by a typo.
     if (env.AUTH_MODE === 'dev' && env.NODE_ENV === 'production') {
       ctx.addIssue({

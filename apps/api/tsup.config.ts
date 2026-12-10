@@ -6,5 +6,5 @@ export default defineConfig({
   target: 'node22',
   clean: true,
   // The workspace packages ship TypeScript source, so bundle them in.
-  noExternal: ['@company-ai/contracts', '@company-ai/oidc'],
+  noExternal: ['@company-ai/contracts', '@company-ai/oidc', '@company-ai/telemetry'],
 });

@@ -247,3 +247,34 @@ describe('loadConfig: guardrails', () => {
     ).toBe(6);
   });
 });
+
+describe('loadConfig: tracing', () => {
+  it('defaults to Jaeger on localhost, content capture off', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
+      OTEL_CAPTURE_CONTENT: 'false',
+      JAEGER_UI_URL: 'http://localhost:16686',
+    });
+  });
+
+  it('REFUSES OTEL_CAPTURE_CONTENT=true when NODE_ENV=production', () => {
+    expect(() =>
+      loadConfig({
+        ...valid,
+        NODE_ENV: 'production',
+        AUTH_MODE: 'oidc',
+        OIDC_ISSUER: 'http://idp/realms/acme',
+        OTEL_CAPTURE_CONTENT: 'true',
+      }),
+    ).toThrow(/OTEL_CAPTURE_CONTENT=true is not allowed/);
+    expect(loadConfig({ ...valid, OTEL_CAPTURE_CONTENT: 'true' }).OTEL_CAPTURE_CONTENT).toBe(
+      'true',
+    );
+  });
+
+  it('rejects a malformed collector URL', () => {
+    expect(() => loadConfig({ ...valid, OTEL_EXPORTER_OTLP_ENDPOINT: 'localhost:4318' })).toThrow(
+      /OTEL_EXPORTER_OTLP_ENDPOINT/,
+    );
+  });
+});

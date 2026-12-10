@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import { routePath } from 'hono/route';
 import type { Role } from '@company-ai/contracts';
 import { toErrorResponse, AppError } from './errors.js';
 import { withRequestId, type Logger } from './logger.js';
+import { noopTracer, type Span, type Tracer } from './telemetry.js';
 
 export type AppEnv = {
   Variables: {
@@ -16,11 +18,23 @@ export type AppEnv = {
     userRoles?: Role[];
     /** The caller's raw access token (empty in dev mode). Never log it. */
     userToken?: string;
+    /** The root span of this request. Handlers hang their own spans under it. */
+    span: Span;
+    /**
+     * A handler that streams sets this and ends the span itself (`endSpan`) when the stream is
+     * over; the HTTP middleware returns before the body has been written.
+     */
+    deferSpanEnd?: boolean;
+    /** Ends the root span once, whoever calls it first. */
+    endSpan: () => void;
   };
 };
 
-/** Hono app with request-id, access logging, a JSON 404 and the central error handler. */
-export function createHttpApp(logger: Logger): Hono<AppEnv> {
+/**
+ * Hono app with request-id, a root span and the `X-Trace-Id` header, access logging, a JSON 404 and
+ * the central error handler. The tracer defaults to the no-op one.
+ */
+export function createHttpApp(logger: Logger, tracer: Tracer = noopTracer): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.use(async (c, next) => {
@@ -29,14 +43,41 @@ export function createHttpApp(logger: Logger): Hono<AppEnv> {
     c.set('requestId', requestId);
     c.set('logger', log);
     c.header('x-request-id', requestId);
+
+    // A new trace per request: a traceparent sent by a browser is not trusted to pick our trace id.
+    const span = tracer.startSpan('HTTP request', {
+      kind: 'server',
+      attributes: {
+        'http.request.method': c.req.method,
+        'url.path': c.req.path,
+        'request.id': requestId,
+      },
+    });
+    let ended = false;
+    c.set('span', span);
+    c.set('endSpan', () => {
+      if (ended) return;
+      ended = true;
+      span.setAttributes({
+        'http.route': routePath(c, -1),
+        'http.response.status_code': c.res.status,
+      });
+      if (c.res.status >= 500) span.fail(`http_${c.res.status}`);
+      span.end();
+    });
+    // Known before anything can fail, so even an error response can be found in Jaeger.
+    if (span.traceId) c.header('x-trace-id', span.traceId);
+
     const start = performance.now();
     await next();
+    if (!c.get('deferSpanEnd')) c.get('endSpan')();
     log.info(
       {
         method: c.req.method,
         path: c.req.path,
         status: c.res.status,
         ms: Math.round(performance.now() - start),
+        ...(span.traceId ? { traceId: span.traceId } : {}),
       },
       'request',
     );

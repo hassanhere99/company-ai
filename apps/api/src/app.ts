@@ -7,6 +7,7 @@ import { createDb, type Db } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
+import { createApiTracer, type Tracer } from './core/telemetry.js';
 import { createAuditService } from './modules/audit/index.js';
 import { createAuthService } from './modules/auth/index.js';
 import { createCacheService } from './modules/cache/index.js';
@@ -129,11 +130,15 @@ function createIdentity(config: Config, logger: Logger) {
 export function createApp(
   config: Config,
   logger: Logger,
-  /** Tests inject a scripted model; production leaves this empty and gets the configured one. */
-  overrides: { llm?: LLMProvider } = {},
+  /**
+   * Tests inject a scripted model and an in-memory tracer; production leaves this empty and gets the
+   * configured model and the OTLP tracer (or none, with OTEL_ENABLED=false).
+   */
+  overrides: { llm?: LLMProvider; tracer?: Tracer } = {},
 ) {
   // First, so a refused configuration (dev auth in production) opens no connections.
   const identity = createIdentity(config, logger);
+  const tracer = overrides.tracer ?? createApiTracer(config);
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = createRedis(config.REDIS_URL);
   // Without an error listener ioredis would crash the process on connection errors.
@@ -249,7 +254,7 @@ export function createApp(
 
   let sweeper: NodeJS.Timeout | undefined;
 
-  const app = createHttpApp(logger);
+  const app = createHttpApp(logger, tracer);
   app.route('/health', createHealthRoutes(health));
   app.use('/chat/*', identity);
   app.route('/chat', createChatRoutes(chat));
@@ -278,6 +283,10 @@ export function createApp(
     async close() {
       if (sweeper) clearInterval(sweeper);
       tools?.stop();
+      // Last spans out before the process goes: the batch exporter holds up to a few seconds of them.
+      await tracer
+        .shutdown()
+        .catch((err: unknown) => logger.warn({ err }, 'tracer shutdown failed'));
       redis.disconnect();
       await closeDb();
     },
