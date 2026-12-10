@@ -55,6 +55,26 @@ describe('FakeProvider', () => {
     expect(chunks[0]).toEqual({ type: 'text', delta: 'Fake ' }); // default reply, rule did not match
   });
 
+  it('lets a rule answer for one model only, so two models can disagree', async () => {
+    const llm = createFakeProvider({
+      rules: [
+        { when: 'leave', model: 'small', reply: 'Thirty days.' },
+        { when: 'leave', model: 'big', reply: 'Ten days.' },
+      ],
+      defaultReply: () => 'no rule for this model',
+    });
+    const ask = async (model: string) => {
+      let text = '';
+      for await (const c of llm.chat({ model, messages: [{ role: 'user', content: 'leave?' }] })) {
+        if (c.type === 'text') text += c.delta;
+      }
+      return text;
+    };
+    expect(await ask('small')).toBe('Thirty days.');
+    expect(await ask('big')).toBe('Ten days.');
+    expect(await ask('other')).toBe('no rule for this model');
+  });
+
   it('is deterministic: same input, same output', async () => {
     const fake = createFakeProvider();
     const run = () => collect(fake.chat({ model: 'm', messages: [user('same')] }));
