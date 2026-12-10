@@ -16,4 +16,6 @@ try {
 
 const logger = createLogger(config);
 const api = createApp(config, logger);
+// Find the tools before taking traffic, so the first question already has them.
+await api.start();
 startServer(api.app, { port: config.PORT, logger, onShutdown: () => api.close() });

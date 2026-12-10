@@ -64,6 +64,7 @@ function build(
     createIdentityMiddleware({
       devUserId: user,
       devUserName: 'Sara Khan',
+      devUserEmail: 'sara.khan@acme.test',
       devUserRoles: options.roles ?? ALL_ROLES,
     }),
   );
@@ -74,6 +75,8 @@ function build(
         llm,
         conversations,
         model: 'test-model',
+        toolModel: 'test-model-big',
+        maxToolIterations: 5,
         prompts,
         rag: options.rag ?? createRagService({ db, llm, config: ragConfig }),
         persona: { company: 'Acme', assistantName: 'Acme Assistant' },
@@ -231,10 +234,10 @@ describe('layer 3: RAG fixes the layer 2 hallucination', () => {
   });
 });
 
-describe('known limit of layer 3: it can read, not act (fixed by layer 4, tools)', () => {
-  it('"25-27 Dec leave apply karo" gets text only: nothing is applied', async () => {
-    // THE PROBLEM LAYER 4 FIXES. The model now knows the process (from the retrieved policy) and
-    // honestly says it cannot do it. No tools are offered, so no leave request can be created.
+describe('without tools the chat can only talk (layer 4 adds them: see chat.tools.test.ts)', () => {
+  it('"25-27 Dec leave apply karo" gets text only when no tool server is configured', async () => {
+    // The model knows the process (from the retrieved policy) and honestly says it cannot do it.
+    // No tools are offered, so no leave request can be created.
     const fake = createFakeProvider({
       rules: [
         groundedModel('leave apply', (context) =>
@@ -250,7 +253,6 @@ describe('known limit of layer 3: it can read, not act (fixed by layer 4, tools)
 
     expect(answerOf(events)).toMatch(/nahi kar sakta/);
     expect(events.some((e) => e.event === 'citation')).toBe(true);
-    // The model was offered no tools and made no tool calls: nothing was done on anyone's behalf.
     expect(fake.calls[0]?.tools).toBeUndefined();
     expect(events.some((e) => e.event === 'tool_call' || e.event === 'tool_result')).toBe(false);
   });

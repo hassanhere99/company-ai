@@ -12,12 +12,18 @@ describe('identity placeholder', () => {
       createIdentityMiddleware({
         devUserId: 'alice',
         devUserName: 'Alice Khan',
+        devUserEmail: 'alice.khan@acme.test',
         devUserRoles: ['employee'],
       }),
     );
     app.get('/me', (c) => c.json(getCurrentUser(c)));
     const res = await app.request('/me');
-    expect(await res.json()).toEqual({ id: 'alice', name: 'Alice Khan', roles: ['employee'] });
+    expect(await res.json()).toEqual({
+      id: 'alice',
+      name: 'Alice Khan',
+      email: 'alice.khan@acme.test',
+      roles: ['employee'],
+    });
   });
 
   it('answers 401 when the middleware did not run', async () => {

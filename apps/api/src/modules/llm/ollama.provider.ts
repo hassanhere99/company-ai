@@ -7,6 +7,7 @@ import {
   ModelNotPulledError,
   OllamaUnreachableError,
 } from './llm.errors.js';
+import { withWireToolNames } from './llm.wire.js';
 import type { ChatChunk, ChatRequest, LLMProvider, Msg } from './llm.types.js';
 
 export interface OllamaProviderOptions {
@@ -46,6 +47,7 @@ function toOllamaMessage(m: Msg) {
   return {
     role: m.role,
     content: m.content,
+    ...(m.role === 'tool' && m.toolName ? { tool_name: m.toolName } : {}),
     ...(m.toolCalls
       ? {
           tool_calls: m.toolCalls.map((c) => ({
@@ -202,5 +204,6 @@ export function createOllamaProvider(options: OllamaProviderOptions): LLMProvide
     }
   }
 
-  return { chat, embed };
+  // The model only ever sees wire tool names (see llm.wire.ts).
+  return withWireToolNames({ chat, embed });
 }

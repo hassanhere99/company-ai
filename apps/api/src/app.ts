@@ -13,6 +13,7 @@ import { createIdentityMiddleware } from './modules/identity/index.js';
 import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
+import { createToolsService } from './modules/tools/index.js';
 
 /** The knowledge base: shared by the API (retrieval) and the ingest CLI (writing). */
 function createRag(db: Db, llm: LLMProvider, config: Config) {
@@ -43,21 +44,57 @@ export function createIngestApp(config: Config) {
  * Composition root. The only place where modules are constructed and wired together.
  * Every other file receives its dependencies as arguments.
  */
-export function createApp(config: Config, logger: Logger) {
+export function createApp(
+  config: Config,
+  logger: Logger,
+  /** Tests inject a scripted model; production leaves this empty and gets the configured one. */
+  overrides: { llm?: LLMProvider } = {},
+) {
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = createRedis(config.REDIS_URL);
   // Without an error listener ioredis would crash the process on connection errors.
   redis.on('error', (err) => logger.warn({ err }, 'redis error'));
 
+  // No MCP_SERVERS = no tools: the chat is then plain retrieval-augmented Q&A, as in layer 3.
+  const tools =
+    config.MCP_SERVERS.length > 0 && config.MCP_SERVICE_TOKEN
+      ? createToolsService({
+          servers: config.MCP_SERVERS,
+          serviceToken: config.MCP_SERVICE_TOKEN,
+          redis,
+          logger,
+          timeoutMs: config.TOOL_TIMEOUT_MS,
+          outputMaxChars: config.TOOL_OUTPUT_MAX_CHARS,
+          confirmTtlSeconds: config.TOOL_CONFIRM_TTL_SECONDS,
+          retryMs: config.MCP_DISCOVERY_RETRY_MS,
+        })
+      : undefined;
+
   const health = createHealthService({
     checks: {
       database: async () => void (await db.execute(sql`select 1`)),
       redis: async () => void (await redis.ping()),
+      // Per-server status. Safe to show: names and counts only, never URLs.
+      ...(tools
+        ? {
+            mcp: () => {
+              const servers = tools.status();
+              return Promise.resolve({
+                ok: servers.every((s) => s.ok),
+                detail: Object.fromEntries(
+                  servers.map((s) => [s.name, { ok: s.ok, tools: s.toolCount }]),
+                ),
+              });
+            },
+          }
+        : {}),
     },
+    // Without its tools the API still answers questions: degraded, not down.
+    optional: ['mcp'],
   });
 
   const conversations = createConversationsService({ db });
-  const llm = createLlmProvider(config);
+  const llm = overrides.llm ?? createLlmProvider(config);
   const rag = createRag(db, llm, config);
   // Reads and validates the template now: a missing or broken file stops startup.
   const prompts = createPromptsService({
@@ -68,6 +105,9 @@ export function createApp(config: Config, logger: Logger) {
     llm,
     conversations,
     model: config.MODEL_SMALL,
+    toolModel: config.MODEL_BIG,
+    tools,
+    maxToolIterations: config.TOOL_MAX_ITERATIONS,
     prompts,
     rag,
     persona: { company: config.COMPANY_NAME, assistantName: config.ASSISTANT_NAME },
@@ -81,6 +121,7 @@ export function createApp(config: Config, logger: Logger) {
     createIdentityMiddleware({
       devUserId: config.DEV_USER_ID,
       devUserName: config.DEV_USER_NAME,
+      devUserEmail: config.DEV_USER_EMAIL,
       devUserRoles: config.DEV_USER_ROLES,
     }),
   );
@@ -90,7 +131,12 @@ export function createApp(config: Config, logger: Logger) {
 
   return {
     app,
+    /** Discover the MCP tools. A server that is down is logged and retried; it never fails startup. */
+    async start() {
+      await tools?.start();
+    },
     async close() {
+      tools?.stop();
       redis.disconnect();
       await closeDb();
     },

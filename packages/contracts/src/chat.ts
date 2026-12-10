@@ -40,6 +40,7 @@ export const ToolResultEventSchema = z.object({
   data: z.object({
     id: z.string(),
     name: z.string(),
+    /** A short summary for the client, never the raw tool output (that goes only to the model). */
     result: z.unknown(),
     isError: z.boolean().default(false),
   }),
@@ -72,6 +73,29 @@ export const DoneEventSchema = z.object({
   }),
 });
 
+/**
+ * Sent instead of running a write tool: the human must approve first. It is the LAST event of the
+ * stream (no `done`). Answer with `POST /chat/confirm`. The pending action expires.
+ */
+export const ConfirmationRequiredEventSchema = z.object({
+  event: z.literal('confirmation_required'),
+  data: z.object({
+    actionId: z.uuid(),
+    /** Namespaced tool name, e.g. "hr.apply_leave". */
+    tool: z.string(),
+    /** What will be done, short enough to show on a button card. */
+    argsSummary: z.string(),
+    expiresAt: z.iso.datetime(),
+  }),
+});
+
+/** Body of `POST /chat/confirm`. The answer is a `text/event-stream` like `POST /chat`. */
+export const ConfirmRequestSchema = z.object({
+  actionId: z.uuid(),
+  approve: z.boolean(),
+});
+export type ConfirmRequest = z.infer<typeof ConfirmRequestSchema>;
+
 /** `message` is always safe to show to a user: never raw provider, driver or network text. */
 export const ErrorEventSchema = z.object({
   event: z.literal('error'),
@@ -83,6 +107,7 @@ export const SseEventSchema = z.discriminatedUnion('event', [
   ToolCallEventSchema,
   ToolResultEventSchema,
   CitationEventSchema,
+  ConfirmationRequiredEventSchema,
   DoneEventSchema,
   ErrorEventSchema,
 ]);

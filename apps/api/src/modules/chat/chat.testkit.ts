@@ -52,3 +52,27 @@ export function answerOf(events: SseEvent[]): string {
     .map((e) => e.data.text)
     .join('');
 }
+
+/** Send `POST /chat/confirm`. */
+export async function confirm(app: Requestable, body: unknown): Promise<Response> {
+  return await app.request('/chat/confirm', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Confirm and return the streamed events (the answer must be a 200 event stream). */
+export async function confirmEvents(app: Requestable, body: unknown) {
+  const res = await confirm(app, body);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  return parseSse(await res.text());
+}
+
+/** The confirmation_required event of a stream, failing the test if there is none. */
+export function confirmationOf(events: SseEvent[]) {
+  const found = events.find((e) => e.event === 'confirmation_required');
+  if (found?.event !== 'confirmation_required') throw new Error('no confirmation_required event');
+  return found.data;
+}

@@ -10,11 +10,13 @@ import type { CurrentUser } from './identity.types.js';
 export function createIdentityMiddleware(options: {
   devUserId: string;
   devUserName: string;
+  devUserEmail: string;
   devUserRoles: string[];
 }) {
   return createMiddleware<AppEnv>(async (c, next) => {
     c.set('userId', options.devUserId);
     c.set('userName', options.devUserName);
+    c.set('userEmail', options.devUserEmail);
     c.set('userRoles', options.devUserRoles);
     await next();
   });
@@ -22,10 +24,15 @@ export function createIdentityMiddleware(options: {
 
 /** The user making this request. Throws 401 if the identity middleware did not run. */
 export function getCurrentUser(c: {
-  get(key: 'userId' | 'userName'): string | undefined;
+  get(key: 'userId' | 'userName' | 'userEmail'): string | undefined;
   get(key: 'userRoles'): string[] | undefined;
 }): CurrentUser {
   const id = c.get('userId');
   if (!id) throw AppError.unauthorized();
-  return { id, name: c.get('userName') ?? id, roles: c.get('userRoles') ?? [] };
+  return {
+    id,
+    name: c.get('userName') ?? id,
+    email: c.get('userEmail') ?? '',
+    roles: c.get('userRoles') ?? [],
+  };
 }

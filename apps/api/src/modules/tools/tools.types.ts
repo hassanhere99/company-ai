@@ -1,0 +1,102 @@
+import type { ToolDef } from '../llm/index.js';
+
+/** `read` runs at once. `write` changes something, so a human must approve it first. */
+export type ToolKind = 'read' | 'write';
+
+export interface RegisteredTool {
+  /** What the model calls it: `<server>.<tool>`, e.g. `hr.apply_leave`. */
+  name: string;
+  server: string;
+  /** The tool's own name on its server, e.g. `apply_leave`. */
+  remoteName: string;
+  description: string;
+  kind: ToolKind;
+  /** JSON Schema shown to the model. Never contains `idempotencyKey`: the model must not invent it. */
+  parameters: Record<string, unknown>;
+  /** The server wants an `idempotencyKey` argument; the API adds it, the model does not. */
+  takesIdempotencyKey: boolean;
+}
+
+export type ToolFailure =
+  'unknown_tool' | 'invalid_arguments' | 'timeout' | 'tool_error' | 'unavailable';
+
+/** What came back from running (or refusing to run) one tool call. Never thrown: always a value. */
+export interface ToolOutcome {
+  /** Goes to the model as the tool result. Capped in length, with a marker when cut. */
+  content: string;
+  isError: boolean;
+  failure?: ToolFailure;
+  /** Short and safe to show the user: never the raw output (that may hold personal data). */
+  summary: string;
+}
+
+export type Prepared =
+  | { ready: true; tool: RegisteredTool; args: Record<string, unknown> }
+  | { ready: false; outcome: ToolOutcome };
+
+export interface ToolRunContext {
+  /** The person on whose behalf the call is made (sent as `X-User-Email`, a layer-4 placeholder). */
+  userEmail: string;
+  /** For write tools: makes a repeated call safe. The API uses the id of the human's approval. */
+  idempotencyKey?: string;
+  /** Aborted when the user's request is cancelled. */
+  signal?: AbortSignal;
+}
+
+export interface ServerStatus {
+  name: string;
+  ok: boolean;
+  toolCount: number;
+}
+
+export interface ToolsService {
+  /** Try to reach every server once (a down server is logged, not fatal) and keep retrying those. */
+  start(): Promise<void>;
+  /** Stop the background retries. */
+  stop(): void;
+  /** The tools to offer the model. Empty when no server is up. */
+  definitions(): ToolDef[];
+  /** Look the tool up and check the arguments against its schema, without calling anything. */
+  prepare(call: { name: string; arguments: Record<string, unknown> }): Prepared;
+  /** Call a prepared tool with a timeout. Failures come back as an outcome. */
+  run(
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    ctx: ToolRunContext,
+  ): Promise<ToolOutcome>;
+  /** A short human-readable line for a confirmation card. */
+  summarizeArgs(args: Record<string, unknown>): string;
+  status(): ServerStatus[];
+  /** Pending write actions waiting for a human. */
+  pending: PendingActions;
+}
+
+export interface PendingSave {
+  userId: string;
+  conversationId: string;
+  /** Namespaced tool name. */
+  tool: string;
+  args: Record<string, unknown>;
+  /** Whatever the caller needs to resume later (the tool loop's state). Stored as JSON. */
+  payload: unknown;
+}
+
+export interface PendingAction extends PendingSave {
+  actionId: string;
+}
+
+export type ConsumeResult =
+  | { status: 'ok'; action: PendingAction }
+  /** Unknown, expired, or someone else's: deliberately not told apart. */
+  | { status: 'not_found' }
+  /** This action was already confirmed or rejected. */
+  | { status: 'already_used' };
+
+export interface PendingActions {
+  create(action: PendingSave): Promise<{ actionId: string; expiresAt: Date }>;
+  /**
+   * Take an action out of the store, exactly once, if `userId` is who it was made for. Of any number
+   * of concurrent calls, one gets `ok`. A call by a different user changes nothing.
+   */
+  consume(actionId: string, userId: string): Promise<ConsumeResult>;
+}

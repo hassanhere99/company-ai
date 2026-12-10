@@ -1,4 +1,9 @@
-export { createFakeProvider, type FakeProvider, type FakeRule } from './fake.provider.js';
+export {
+  createFakeProvider,
+  type FakeProvider,
+  type FakeRule,
+  type FakeToolCall,
+} from './fake.provider.js';
 export { createOllamaProvider, type OllamaProviderOptions } from './ollama.provider.js';
 export { createLlmProvider, type LlmConfig } from './llm.factory.js';
 export {
@@ -19,3 +24,4 @@ export type {
   ToolDef,
   Usage,
 } from './llm.types.js';
+export { fromWireToolName, toWireToolName, WIRE_TOOL_NAME, wireNameProblem } from './llm.wire.js';

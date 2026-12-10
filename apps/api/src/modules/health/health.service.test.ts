@@ -48,6 +48,47 @@ describe('health service (fake probes)', () => {
   });
 });
 
+describe('optional checks', () => {
+  const failing = () => Promise.resolve({ ok: false, detail: { hr: { ok: false } } });
+
+  it('degrades, not down, when only an optional check fails, and keeps its detail', async () => {
+    const report = await createHealthService({
+      checks: { database: ok, mcp: failing },
+      optional: ['mcp'],
+    }).check();
+    expect(report.status).toBe('degraded');
+    expect(report.checks.mcp).toMatchObject({ ok: false, detail: { hr: { ok: false } } });
+  });
+
+  it('is down when a required check fails, even if an optional one also fails', async () => {
+    const report = await createHealthService({
+      checks: { database: down('x'), mcp: failing },
+      optional: ['mcp'],
+    }).check();
+    expect(report.status).toBe('down');
+  });
+
+  it('serves a degraded service as 200 with the per-server detail, never the error text', async () => {
+    const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
+    const app = createHttpApp(logger);
+    app.route(
+      '/health',
+      createHealthRoutes(
+        createHealthService({ checks: { database: ok, mcp: failing }, optional: ['mcp'] }),
+      ),
+    );
+    const res = await app.request('/health/ready');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: 'degraded',
+      checks: {
+        database: { ok: true, latencyMs: expect.any(Number) as number },
+        mcp: { ok: false, latencyMs: expect.any(Number) as number, detail: { hr: { ok: false } } },
+      },
+    });
+  });
+});
+
 describe('health HTTP routes', () => {
   const logger = createLogger({ LOG_LEVEL: 'silent', NODE_ENV: 'test' });
   const buildApp = (checks: Parameters<typeof createHealthService>[0]['checks']) => {

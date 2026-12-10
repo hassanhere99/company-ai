@@ -4,4 +4,5 @@ export type {
   MessageRole,
   NewMessage,
   StoredMessage,
+  StoredToolCall,
 } from './conversations.types.js';

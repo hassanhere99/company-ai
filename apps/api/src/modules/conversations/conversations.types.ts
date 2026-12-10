@@ -1,4 +1,11 @@
-export type MessageRole = 'user' | 'assistant';
+export type MessageRole = 'user' | 'assistant' | 'tool';
+
+/** A tool call the model made (the same shape the LLM layer uses). */
+export interface StoredToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
 
 export interface Conversation {
   id: string;
@@ -17,6 +24,12 @@ export interface StoredMessage {
   promptHash: string | null;
   /** Set on assistant messages: ids of the chunks the model was shown, in citation order. */
   contextChunkIds: string[];
+  /** Set on assistant messages that asked for tools. */
+  toolCalls: StoredToolCall[] | null;
+  /** Set on tool messages: which call this is the result of. */
+  toolCallId: string | null;
+  /** Set on tool messages: the tool that produced it. */
+  toolName: string | null;
   createdAt: Date;
 }
 
@@ -28,4 +41,9 @@ export interface NewMessage {
   prompt?: { version: string; hash: string };
   /** For assistant messages: the retrieved chunks that were in the context, in citation order. */
   contextChunkIds?: string[];
+  /** For an assistant message that asked for tools. */
+  toolCalls?: StoredToolCall[];
+  /** For a tool message: the call it answers, and the tool that produced it. */
+  toolCallId?: string;
+  toolName?: string;
 }

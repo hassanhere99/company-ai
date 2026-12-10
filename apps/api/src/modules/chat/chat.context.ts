@@ -34,11 +34,16 @@ export function fitToBudget({ system, history, current, budgetTokens }: FitInput
   let keepFrom = history.length; // index of the oldest kept message
 
   for (let i = history.length - 1; i >= 0; i--) {
-    const cost = estimateTokens(history[i]?.content ?? '');
+    const message = history[i];
+    const calls = message?.toolCalls ? JSON.stringify(message.toolCalls) : '';
+    const cost = estimateTokens(`${message?.content ?? ''}${calls}`);
     if (used + cost > budgetTokens) break;
     used += cost;
     keepFrom = i;
   }
+
+  // A tool result whose request was cut off is meaningless to the model (and some providers reject it).
+  while (history[keepFrom]?.role === 'tool') keepFrom++;
 
   return {
     messages: [

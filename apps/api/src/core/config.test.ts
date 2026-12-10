@@ -41,9 +41,9 @@ describe('loadConfig', () => {
 });
 
 describe('loadConfig: prompt settings', () => {
-  it('defaults to prompt v2 and a 6000 token budget', () => {
+  it('defaults to prompt v3 and a 6000 token budget', () => {
     expect(loadConfig(valid)).toMatchObject({
-      SYSTEM_PROMPT_VERSION: 'v2',
+      SYSTEM_PROMPT_VERSION: 'v3',
       CONTEXT_BUDGET_TOKENS: 6000,
       COMPANY_NAME: 'Acme',
     });
@@ -129,5 +129,49 @@ describe('loadConfig: retrieval settings', () => {
 
   it.each(['ceo', 'intern,root', ''])('rejects DEV_USER_ROLES=%j', (roles) => {
     expect(() => loadConfig({ ...valid, DEV_USER_ROLES: roles })).toThrow(/DEV_USER_ROLES/);
+  });
+});
+
+describe('loadConfig: tools', () => {
+  const server = { name: 'hr', url: 'http://localhost:3101/mcp' };
+  const token = 'a-service-token-of-16+';
+
+  it('has no tools by default, and sensible loop limits', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      MCP_SERVERS: [],
+      TOOL_MAX_ITERATIONS: 5,
+      TOOL_TIMEOUT_MS: 10_000,
+      TOOL_CONFIRM_TTL_SECONDS: 300,
+      DEV_USER_EMAIL: 'dev.user@acme.test',
+    });
+  });
+
+  it('parses MCP_SERVERS from JSON and needs the service token with it', () => {
+    const env = { ...valid, MCP_SERVERS: JSON.stringify([server]) };
+    expect(() => loadConfig(env)).toThrow(/MCP_SERVICE_TOKEN/);
+    expect(loadConfig({ ...env, MCP_SERVICE_TOKEN: token }).MCP_SERVERS).toEqual([server]);
+  });
+
+  it.each([
+    ['not JSON', 'nope'],
+    [
+      'a dotted name (it would break "hr.apply_leave")',
+      JSON.stringify([{ ...server, name: 'h.r' }]),
+    ],
+    ['a bad url', JSON.stringify([{ ...server, url: 'localhost' }])],
+    ['duplicate names', JSON.stringify([server, server])],
+  ])('rejects MCP_SERVERS with %s', (_name, value) => {
+    expect(() => loadConfig({ ...valid, MCP_SERVICE_TOKEN: token, MCP_SERVERS: value })).toThrow(
+      /MCP_SERVERS/,
+    );
+  });
+
+  it('lower-cases and validates the dev user email (it goes into a header)', () => {
+    expect(loadConfig({ ...valid, DEV_USER_EMAIL: 'Sara.Khan@Acme.test' }).DEV_USER_EMAIL).toBe(
+      'sara.khan@acme.test',
+    );
+    expect(() => loadConfig({ ...valid, DEV_USER_EMAIL: 'a@b.c\nX-Evil: 1' })).toThrow(
+      /DEV_USER_EMAIL/,
+    );
   });
 });

@@ -1,0 +1,257 @@
+import type { SseEvent, Usage } from '@company-ai/contracts';
+import { z } from 'zod';
+import type { Logger } from '../../core/logger.js';
+import type { ConversationsService } from '../conversations/index.js';
+import type { LLMProvider, Msg, ToolCall } from '../llm/index.js';
+import type { ToolOutcome, ToolsService } from '../tools/index.js';
+
+/** One round of tool use: the model's reply that asked for tools, and how far we got. */
+const RoundSchema = z.object({
+  /** Text the model wrote before (or instead of) the calls. */
+  assistantText: z.string(),
+  calls: z.array(
+    z.object({ id: z.string(), name: z.string(), arguments: z.record(z.string(), z.unknown()) }),
+  ),
+  /** Results of the calls before `index`, in order. */
+  results: z.array(z.object({ callId: z.string(), name: z.string(), content: z.string() })),
+  /** The call being handled. When we stop for approval, this is the write call. */
+  index: z.number().int().nonnegative(),
+});
+export type Round = z.infer<typeof RoundSchema>;
+
+const MsgSchema = z.object({
+  role: z.enum(['system', 'user', 'assistant', 'tool']),
+  content: z.string(),
+  toolCalls: z
+    .array(
+      z.object({ id: z.string(), name: z.string(), arguments: z.record(z.string(), z.unknown()) }),
+    )
+    .optional(),
+  toolCallId: z.string().optional(),
+  toolName: z.string().optional(),
+});
+
+/**
+ * Everything needed to carry on after the human answers. It is stored in Redis with the pending
+ * action (so it expires with it), and read back on `POST /chat/confirm`.
+ */
+export const ResumeStateSchema = z.object({
+  /** The messages the model has seen so far (system prompt, history, the question with its context). */
+  transcript: z.array(MsgSchema),
+  round: RoundSchema,
+  /** Model calls used so far; the loop limit counts across a pause. */
+  iteration: z.number().int().nonnegative(),
+  usage: z.object({ promptTokens: z.number(), completionTokens: z.number() }),
+  prompt: z.object({ version: z.string(), hash: z.string() }),
+  contextChunkIds: z.array(z.string()),
+});
+export type ResumeState = z.infer<typeof ResumeStateSchema>;
+
+export interface LoopDeps {
+  llm: LLMProvider;
+  conversations: ConversationsService;
+  /** Null when no tool server is up: the loop is then a single plain model call. */
+  tools: ToolsService | undefined;
+  /** Used while tools are offered: 1.5B models are poor at tool calling. */
+  toolModel: string;
+  /** Used when no tools are offered. */
+  model: string;
+  maxIterations: number;
+  userId: string;
+  userEmail: string;
+  conversationId: string;
+  signal: AbortSignal;
+  logger: Logger;
+}
+
+export interface LoopStart {
+  transcript: Msg[];
+  iteration: number;
+  usage: Usage;
+  prompt: { version: string; hash: string };
+  contextChunkIds: string[];
+  /** Carry on a round that stopped for a human's decision. */
+  resume?: {
+    round: Round;
+    actionId: string;
+    approved: boolean;
+    approvedArgs: Record<string, unknown>;
+  };
+}
+
+/** The text the model has produced in the current call, so a disconnect can still save it. */
+export interface Progress {
+  partialAnswer: string;
+}
+
+const DECLINED =
+  'The user declined this action. It was NOT carried out. Do not try it again unless they ask; ' +
+  'acknowledge it briefly and ask if they want something else.';
+
+/**
+ * The tool loop. Ask the model; if it asks for tools, run them (reads at once, writes only after a
+ * human approved), give the results back, and ask again, up to `maxIterations` model calls.
+ *
+ * Ends in exactly one way: `done` (the model answered), `error`, or `confirmation_required` (a write
+ * action is waiting for a human; the stream stops there and `POST /chat/confirm` resumes it).
+ * Problems with a tool (bad arguments, an error, a timeout) go back to the model as the tool's
+ * result so it can correct itself; they never abort the turn.
+ */
+export async function* runToolLoop(
+  deps: LoopDeps,
+  start: LoopStart,
+  progress: Progress,
+): AsyncGenerator<SseEvent> {
+  const { llm, conversations, tools, userId, conversationId, signal, logger } = deps;
+  const transcript = [...start.transcript];
+  let iteration = start.iteration;
+  const usage: Usage = { ...start.usage };
+  let resume = start.resume;
+
+  for (;;) {
+    let round: Round;
+
+    if (resume) {
+      round = resume.round;
+    } else {
+      if (iteration >= deps.maxIterations) {
+        logger.warn({ conversationId, iteration }, 'tool loop limit reached');
+        yield {
+          event: 'error',
+          data: {
+            code: 'tool_loop_limit',
+            message:
+              'I could not finish this within the allowed number of steps. Please try rephrasing or doing it in smaller parts.',
+          },
+        };
+        return;
+      }
+      iteration++;
+
+      const offered = tools?.definitions() ?? [];
+      progress.partialAnswer = '';
+      const calls: ToolCall[] = [];
+      for await (const chunk of llm.chat({
+        model: offered.length > 0 ? deps.toolModel : deps.model,
+        // A copy: the provider (and test fakes) may keep the array it was given.
+        messages: [...transcript],
+        ...(offered.length > 0 ? { tools: offered } : {}),
+        signal,
+      })) {
+        if (chunk.type === 'text') {
+          progress.partialAnswer += chunk.delta;
+          yield { event: 'token', data: { text: chunk.delta } };
+        } else if (chunk.type === 'tool_call') {
+          calls.push(chunk.call);
+        } else {
+          usage.promptTokens += chunk.usage.promptTokens;
+          usage.completionTokens += chunk.usage.completionTokens;
+        }
+      }
+
+      if (calls.length === 0 || !tools) {
+        if (calls.length > 0)
+          logger.warn({ conversationId }, 'model asked for tools that were not offered');
+        const saved = await conversations.append(userId, conversationId, {
+          role: 'assistant',
+          content: progress.partialAnswer,
+          prompt: start.prompt,
+          contextChunkIds: start.contextChunkIds,
+        });
+        yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
+        return;
+      }
+      round = { assistantText: progress.partialAnswer, calls, results: [], index: 0 };
+    }
+
+    // ---- run the calls of this round, in order ----
+    const roundResume = resume;
+    resume = undefined;
+    for (; round.index < round.calls.length; round.index++) {
+      const call = round.calls[round.index];
+      if (!call || !tools) break;
+      // Set only for the one call that a human just decided on.
+      const decision =
+        roundResume && round.index === roundResume.round.index ? roundResume : undefined;
+      if (!decision) {
+        yield {
+          event: 'tool_call',
+          data: { id: call.id, name: call.name, arguments: call.arguments },
+        };
+      }
+
+      const prepared = tools.prepare(call);
+      let outcome: ToolOutcome;
+      if (!prepared.ready) {
+        outcome = prepared.outcome; // unknown tool or bad arguments: the model gets to fix it
+      } else if (decision && !decision.approved) {
+        outcome = { content: DECLINED, isError: true, summary: 'You declined this action.' };
+      } else if (decision) {
+        // Run exactly what the human approved, with their approval's id as the idempotency key.
+        outcome = await tools.run(prepared.tool, decision.approvedArgs, {
+          userEmail: deps.userEmail,
+          idempotencyKey: decision.actionId,
+          signal,
+        });
+      } else if (prepared.tool.kind === 'read') {
+        outcome = await tools.run(prepared.tool, prepared.args, {
+          userEmail: deps.userEmail,
+          signal,
+        });
+      } else {
+        // A write: stop here and ask a human. Nothing is persisted; the state lives in Redis.
+        const state: ResumeState = {
+          transcript,
+          round,
+          iteration,
+          usage,
+          prompt: start.prompt,
+          contextChunkIds: start.contextChunkIds,
+        };
+        const { actionId, expiresAt } = await tools.pending.create({
+          userId,
+          conversationId,
+          tool: prepared.tool.name,
+          args: prepared.args,
+          payload: state,
+        });
+        yield {
+          event: 'confirmation_required',
+          data: {
+            actionId,
+            tool: prepared.tool.name,
+            argsSummary: tools.summarizeArgs(prepared.args),
+            expiresAt: expiresAt.toISOString(),
+          },
+        };
+        return;
+      }
+
+      yield {
+        event: 'tool_result',
+        data: { id: call.id, name: call.name, result: outcome.summary, isError: outcome.isError },
+      };
+      round.results.push({ callId: call.id, name: call.name, content: outcome.content });
+    }
+
+    // ---- the round is complete: store it and show the model what happened ----
+    const asked: Msg = { role: 'assistant', content: round.assistantText, toolCalls: round.calls };
+    await conversations.append(userId, conversationId, {
+      role: 'assistant',
+      content: round.assistantText,
+      toolCalls: round.calls,
+      prompt: start.prompt,
+    });
+    transcript.push(asked);
+    for (const r of round.results) {
+      await conversations.append(userId, conversationId, {
+        role: 'tool',
+        content: r.content,
+        toolCallId: r.callId,
+        toolName: r.name,
+      });
+      transcript.push({ role: 'tool', content: r.content, toolCallId: r.callId, toolName: r.name });
+    }
+    progress.partialAnswer = '';
+  }
+}

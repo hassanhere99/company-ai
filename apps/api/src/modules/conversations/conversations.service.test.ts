@@ -28,6 +28,30 @@ describe('conversations service (real Postgres)', () => {
     expect(history.every((m) => m.interrupted === false)).toBe(true);
   });
 
+  it('stores tool calls on the assistant message and the result as a tool message, in order', async () => {
+    const user = newUser();
+    const conv = await service.create(user);
+    const call = { id: 'call_1', name: 'hr.get_leave_balance', arguments: { who: 'me' } };
+    await service.append(user, conv.id, { role: 'user', content: 'meri leaves?' });
+    await service.append(user, conv.id, { role: 'assistant', content: '', toolCalls: [call] });
+    await service.append(user, conv.id, {
+      role: 'tool',
+      content: '{"annual":6}',
+      toolCallId: 'call_1',
+      toolName: 'hr.get_leave_balance',
+    });
+
+    const [, asked, result] = await service.loadHistory(user, conv.id);
+    expect(asked).toMatchObject({ role: 'assistant', toolCalls: [call], toolCallId: null });
+    expect(result).toMatchObject({
+      role: 'tool',
+      content: '{"annual":6}',
+      toolCallId: 'call_1',
+      toolName: 'hr.get_leave_balance',
+      toolCalls: null,
+    });
+  });
+
   it('stores the interrupted flag', async () => {
     const user = newUser();
     const conv = await service.create(user);
