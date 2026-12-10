@@ -13,7 +13,7 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "depcheck": "depcruise apps packages integration --config .dependency-cruiser.cjs",
+    "depcheck": "depcruise apps packages integration evals --config .dependency-cruiser.cjs",
     "format": "prettier --write .",
     "db:generate": "pnpm --filter @company-ai/api db:generate",
     "db:migrate": "pnpm --filter @company-ai/api db:migrate",

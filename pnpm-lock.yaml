@@ -196,6 +196,18 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
 
+  evals:
+    dependencies:
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   integration:
     devDependencies:
       '@company-ai/api':
