@@ -25,6 +25,15 @@ export interface Chunk {
   tokens: number;
 }
 
+/** What names a chunk without its text: enough to say which document and section an answer used. */
+export interface ChunkDescription {
+  chunkId: string;
+  documentId: string;
+  title: string;
+  sourcePath: string;
+  headingPath: string;
+}
+
 export interface RetrievedChunk {
   chunkId: string;
   documentId: string;

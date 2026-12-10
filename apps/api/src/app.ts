@@ -29,6 +29,7 @@ import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
 import { createToolsService } from './modules/tools/index.js';
+import { createTracesRoutes, createTracesService } from './modules/traces/index.js';
 import { createUsageRoutes, createUsageService } from './modules/usage/index.js';
 
 /**
@@ -264,6 +265,19 @@ export function createApp(
   // Who spent what. The route itself refuses anyone who is not an admin.
   app.use('/admin/*', identity);
   app.route('/admin/usage', createUsageRoutes(usage));
+  // "Why did it say that?": the model, prompt, sources, decisions and trace behind one stored message.
+  app.route(
+    '/admin/messages',
+    createTracesRoutes(
+      createTracesService({
+        conversations,
+        usage,
+        audit,
+        rag,
+        jaegerUiUrl: config.JAEGER_UI_URL,
+      }),
+    ),
+  );
   // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
   if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));
 

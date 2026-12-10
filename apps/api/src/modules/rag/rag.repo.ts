@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../../core/db.js';
 import { chunks, documents, kbState } from './rag.schema.js';
-import type { RetrievedChunk } from './rag.types.js';
+import type { ChunkDescription, RetrievedChunk } from './rag.types.js';
 
 export interface StoredDocument {
   id: string;
@@ -54,6 +54,27 @@ export function createRagRepo(db: Db) {
     async generation(): Promise<number> {
       const [row] = await db.select({ generation: kbState.generation }).from(kbState);
       return row?.generation ?? 0;
+    },
+
+    /**
+     * Title and heading of chunks by id, in the order asked (ids that no longer exist are skipped:
+     * re-ingesting a document replaces its chunks, and an old answer keeps its list of ids).
+     */
+    async describeChunks(ids: string[]): Promise<ChunkDescription[]> {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select({
+          chunkId: chunks.id,
+          documentId: chunks.documentId,
+          title: documents.title,
+          sourcePath: documents.sourcePath,
+          headingPath: chunks.headingPath,
+        })
+        .from(chunks)
+        .innerJoin(documents, eq(documents.id, chunks.documentId))
+        .where(inArray(chunks.id, ids));
+      const byId = new Map(rows.map((r) => [r.chunkId, r]));
+      return ids.flatMap((id) => byId.get(id) ?? []);
     },
 
     async listDocuments(): Promise<StoredDocument[]> {

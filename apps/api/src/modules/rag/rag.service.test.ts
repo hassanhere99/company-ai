@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,6 +56,30 @@ const chunkRows = () => db.select().from(chunks);
 
 beforeEach(async () => {
   await db.delete(documents); // chunks go with them
+});
+
+describe('describeChunks', () => {
+  it('names the document and heading of each chunk, in the order asked, skipping ids that are gone', async () => {
+    const { rag } = build();
+    await rag.ingest(DOCS);
+    const rows = await chunkRows();
+    const sick = rows.find((r) => r.headingPath === 'Leave Policy > Sick leave');
+    const other = rows.find((r) => r.id !== sick?.id);
+    expect(sick && other).toBeTruthy();
+
+    const described = await rag.describeChunks([
+      other?.id ?? '',
+      randomUUID(), // replaced by a re-ingest since the answer was written
+      sick?.id ?? '',
+    ]);
+    expect(described.map((c) => c.chunkId)).toEqual([other?.id, sick?.id]);
+    expect(described[1]).toMatchObject({
+      title: 'Leave Policy',
+      sourcePath: 'leave-policy.md',
+      headingPath: 'Leave Policy > Sick leave',
+    });
+    expect(await rag.describeChunks([])).toEqual([]);
+  });
 });
 
 describe('ingest', () => {

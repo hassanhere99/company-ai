@@ -73,6 +73,7 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `usage`         | `llm_calls`: one row per model call and per cache hit; `GET /admin/usage/summary` (admin only).                                                                                                                             | `llm_calls`                       |
 | `limits`        | Per-user request token bucket and daily token budget (Redis), per-conversation lock. Fails open if Redis is down.                                                                                                           | none (Redis)                      |
 | `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                                                                                                              | none                              |
+| `traces`        | `GET /admin/messages/:id/trace` (admin only): model, route, prompt, cache result, sources, tool calls, audit rows and the Jaeger link for one stored message. Reads other modules; never returns message text.              | none                              |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
 
@@ -106,7 +107,7 @@ Files appear only when needed. Look at `modules/health` for a working example.
 
 1. A module owns its data. Only its `*.repo.ts` touches its tables; others go through `index.ts`.
 2. Import through `index.ts` only. Never `modules/rag/rag.repo`. (depcheck)
-3. No cycles; direction is `chat -> {tools, rag, prompts, cache, router, usage, limits, guardrails, llm, conversations}
+3. No cycles; direction is `traces -> {conversations, usage, audit, rag}`, `chat -> {tools, rag, prompts, cache, router, usage, limits, guardrails, llm, conversations}
 -> auth -> core`. `core/` never imports `modules/`. (depcheck)
 4. Define once, import everywhere. Never copy a type or function into a second module.
 5. No `utils/`, `helpers/`, `common/` folders. Business meaning goes in a module, plain
