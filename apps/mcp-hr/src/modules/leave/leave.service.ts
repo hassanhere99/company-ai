@@ -1,5 +1,11 @@
 import type { ApplyLeaveInput } from '@company-ai/contracts';
-import { ToolError, type Db } from '@company-ai/mcp-kit';
+import {
+  ForbiddenError,
+  requireCallerEmail,
+  ToolError,
+  type Caller,
+  type Db,
+} from '@company-ai/mcp-kit';
 import type { EmployeesService } from '../employees/index.js';
 import { createLeaveRepo } from './leave.repo.js';
 import type { AppliedLeave, Balances } from './leave.types.js';
@@ -8,14 +14,14 @@ import type { AppliedLeave, Balances } from './leave.types.js';
 const MAX_CASUAL_DAYS_AT_A_TIME = 2;
 
 export interface LeaveService {
-  /** Remaining days per leave type for one employee. */
-  balance(email: string): Promise<{ employeeEmail: string; fullName: string; balances: Balances }>;
+  /** Remaining days per leave type for the caller. There is no way to ask for anyone else's. */
+  balance(caller: Caller): Promise<{ employeeEmail: string; fullName: string; balances: Balances }>;
   /**
-   * File a leave request for `email`. Business rules are enforced here, not only by the tool schema:
+   * File a leave request for the caller, and only for the caller. Business rules are enforced here, not only by the tool schema:
    * a real date range, not in the past, at least one working day, within the balance.
    * Calling again with the same idempotency key returns the first result and writes nothing.
    */
-  apply(email: string, input: ApplyLeaveInput): Promise<AppliedLeave>;
+  apply(caller: Caller, input: ApplyLeaveInput): Promise<AppliedLeave>;
   /** Set a person's balances (demo data and tests). */
   setBalances(email: string, balances: Balances): Promise<void>;
 }
@@ -45,15 +51,19 @@ export function createLeaveService({
 }: LeaveServiceDeps): LeaveService {
   const repo = createLeaveRepo(db);
 
-  async function requireEmployee(email: string) {
+  /** Policy: leave is self-service. A token with no known role is not an employee. */
+  async function requireEmployee(caller: Caller) {
+    const email = requireCallerEmail(caller);
+    if (caller.roles.length === 0)
+      throw new ForbiddenError('Forbidden: no role in the access token.');
     const employee = await employees.find(email);
     if (!employee) throw new ToolError(`No employee record exists for ${email}.`);
     return employee;
   }
 
   return {
-    async balance(email) {
-      const employee = await requireEmployee(email);
+    async balance(caller) {
+      const employee = await requireEmployee(caller);
       const stored = await repo.getBalances(employee.email);
       return {
         employeeEmail: employee.email,
@@ -66,8 +76,8 @@ export function createLeaveService({
       };
     },
 
-    async apply(email, input) {
-      const employee = await requireEmployee(email);
+    async apply(caller, input) {
+      const employee = await requireEmployee(caller);
 
       // A repeated key comes first, before the date rules: a retry must get the original answer
       // even if "today" has moved on since.

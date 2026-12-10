@@ -1,12 +1,14 @@
-import { GetSalaryArgsSchema } from '@company-ai/contracts';
-import { runTool, type Logger } from '@company-ai/mcp-kit';
+import { GetMySalaryArgsSchema, GetSalaryArgsSchema } from '@company-ai/contracts';
+import { runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { SalaryService } from './salary.service.js';
 
 export function registerSalaryTools(
   mcp: McpServer,
-  { service, logger }: { service: SalaryService; logger: Logger },
+  { service, caller, logger }: { service: SalaryService; caller: Caller; logger: Logger },
 ): void {
+  const onUnexpected = (err: unknown) => logger.error({ err }, 'salary tool failed');
+
   mcp.registerTool(
     'get_salary',
     {
@@ -14,10 +16,16 @@ export function registerSalaryTools(
       inputSchema: GetSalaryArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    ({ employeeEmail }) =>
-      runTool(
-        () => service.get(employeeEmail),
-        (err) => logger.error({ err }, 'salary tool failed'),
-      ),
+    ({ employeeEmail }) => runTool(() => service.get(caller, employeeEmail), onUnexpected),
+  );
+
+  mcp.registerTool(
+    'get_my_salary',
+    {
+      description: "Get the calling employee's own monthly salary.",
+      inputSchema: GetMySalaryArgsSchema,
+      annotations: { readOnlyHint: true },
+    },
+    () => runTool(() => service.getMine(caller), onUnexpected),
   );
 }

@@ -3,9 +3,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { listen } from '@company-ai/mcp-kit';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildJira, newEmail, newKey, TEST_TOKEN } from '../test/testkit.js';
+import { buildJira, newEmail, newKey, startTestIssuer, tokenFor } from '../test/testkit.js';
 
-const jira = buildJira();
+const idp = await startTestIssuer();
+const jira = buildJira(idp);
 let server: Server;
 let url: URL;
 beforeAll(async () => {
@@ -16,13 +17,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await jira.close();
+  await idp.close();
 });
 
-async function call(email: string, name: string, args: Record<string, unknown>) {
+async function call(email: string, name: string, args: Record<string, unknown>, roles?: string[]) {
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(
     new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: `Bearer ${TEST_TOKEN}`, 'x-user-email': email } },
+      requestInit: { headers: { authorization: `Bearer ${await tokenFor(idp, email, roles)}` } },
     }),
   );
   try {
@@ -30,6 +32,7 @@ async function call(email: string, name: string, args: Record<string, unknown>) 
     return {
       isError: result.isError === true,
       text: (result.content as { text: string }[])[0]?.text ?? '',
+      kind: result._meta?.['acme/error'],
     };
   } finally {
     await client.close();
@@ -41,7 +44,7 @@ describe('jira MCP server', () => {
     const client = new Client({ name: 'test', version: '0.0.0' });
     await client.connect(
       new StreamableHTTPClientTransport(url, {
-        requestInit: { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
+        requestInit: { headers: { authorization: `Bearer ${await tokenFor(idp, newEmail())}` } },
       }),
     );
     const { tools } = await client.listTools();
@@ -71,6 +74,22 @@ describe('jira MCP server', () => {
     expect(mine).toHaveLength(1);
   });
 
+  it('policy: an intern may not open a high-priority ticket, but may open a low one', async () => {
+    const me = newEmail();
+    const ticket = (priority: string) => ({
+      summary: 'Laptop slow',
+      description: 'Takes ten minutes to boot',
+      priority,
+      idempotencyKey: newKey(),
+    });
+    const high = await call(me, 'create_ticket', ticket('high'), ['intern']);
+    expect(high).toMatchObject({ isError: true, kind: 'forbidden' });
+    expect(high.text).toMatch(/forbidden/i);
+    expect((await call(me, 'create_ticket', ticket('low'), ['intern'])).isError).toBe(false);
+    expect((await call(me, 'create_ticket', ticket('high'), ['employee'])).isError).toBe(false);
+    expect(JSON.parse((await call(me, 'list_my_tickets', {})).text)).toHaveLength(2);
+  });
+
   it('rejects arguments that break the schema', async () => {
     const result = await call(newEmail(), 'create_ticket', {
       summary: 'x',
@@ -82,15 +101,24 @@ describe('jira MCP server', () => {
     expect(result.text).toMatch(/priority/);
   });
 
-  it('refuses a caller without the service token', async () => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-    });
-    expect(res.status).toBe(401);
+  it('refuses a call without a token, with the API token, and with another server token', async () => {
+    const post = (authorization?: string) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(authorization ? { authorization } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+    const claims = { sub: 'someone', email: 'someone@acme.test', roles: ['admin'] };
+    expect((await post()).status).toBe(401);
+    // The token the user holds for the API must never work here: no passthrough.
+    expect((await post(`Bearer ${await idp.userToken(claims)}`)).status).toBe(401);
+    const other = ['mcp-hr', 'mcp-jira', 'mcp-slack'].filter((a) => a !== 'mcp-jira');
+    for (const aud of other) {
+      expect((await post(`Bearer ${await idp.sign({ ...claims, aud })}`)).status, aud).toBe(401);
+    }
   });
 });

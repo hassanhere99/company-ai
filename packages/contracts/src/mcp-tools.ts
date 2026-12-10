@@ -55,6 +55,9 @@ export const GetSalaryArgsSchema = z.object({
   employeeEmail: z.email().describe('Work email of the employee, e.g. sara.khan@acme.test'),
 });
 
+/** Your own salary: no arguments, because the server knows who you are from your token. */
+export const GetMySalaryArgsSchema = z.object({});
+
 // ---- Jira ----
 
 export const CreateTicketArgsSchema = z.object({
@@ -91,7 +94,15 @@ export const MCP_TOOL_ARGS = {
   'hr.get_leave_balance': GetLeaveBalanceArgsSchema,
   'hr.apply_leave': ApplyLeaveArgsSchema,
   'hr.get_salary': GetSalaryArgsSchema,
+  'hr.get_my_salary': GetMySalaryArgsSchema,
   'jira.create_ticket': CreateTicketArgsSchema,
   'jira.list_my_tickets': ListMyTicketsArgsSchema,
   'slack.post_message': PostMessageArgsSchema,
 } as const;
+
+/**
+ * An MCP server marks a refusal (as opposed to any other tool error) by putting this key and value
+ * in the error result's `_meta`. The API reads it to audit the call as "denied by the server".
+ */
+export const ERROR_KIND_META_KEY = 'acme/error';
+export const FORBIDDEN_KIND = 'forbidden';

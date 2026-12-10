@@ -1,6 +1,8 @@
-import type { SseEvent, Usage } from '@company-ai/contracts';
+import type { Role, SseEvent, Usage } from '@company-ai/contracts';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.js';
+import type { AuditEntry, AuditService } from '../audit/index.js';
+import type { AuthService } from '../auth/index.js';
 import type { ConversationsService } from '../conversations/index.js';
 import type { LLMProvider, Msg, ToolCall } from '../llm/index.js';
 import type { ToolOutcome, ToolsService } from '../tools/index.js';
@@ -58,10 +60,38 @@ export interface LoopDeps {
   model: string;
   maxIterations: number;
   userId: string;
-  userEmail: string;
+  /** The access token of THIS request, exchanged per MCP server by `tools`. Never stored or logged. */
+  userToken: string;
+  /** The roles of THIS request's token (also on a confirmation: never remembered from before). */
+  roles: Role[];
+  /** Decides which tools the model is offered, and refuses a call to any other. */
+  auth: Pick<AuthService, 'canUse'>;
+  /** Every tool-call decision is recorded here. */
+  audit: Pick<AuditService, 'record'>;
+  requestId: string;
   conversationId: string;
   signal: AbortSignal;
   logger: Logger;
+}
+
+type Decision = Pick<AuditEntry, 'decision' | 'decidedBy' | 'reason'>;
+
+/**
+ * What an outcome means for the audit log. `fromRun` says whether the call went to the MCP server
+ * (its answer is then the server's decision) or was refused before, by the API.
+ */
+function decisionOf(outcome: ToolOutcome, fromRun: boolean): Decision {
+  if (!outcome.isError) return { decision: 'allowed', decidedBy: 'server' };
+  switch (outcome.failure) {
+    case 'forbidden':
+      return fromRun
+        ? { decision: 'denied', decidedBy: 'server', reason: 'forbidden' }
+        : { decision: 'denied', decidedBy: 'api', reason: 'role_not_allowed' };
+    case 'tool_error':
+      return { decision: 'error', decidedBy: 'server', reason: 'tool_error' };
+    default:
+      return { decision: 'error', decidedBy: 'api', reason: outcome.failure ?? 'error' };
+  }
 }
 
 export interface LoopStart {
@@ -128,7 +158,11 @@ export async function* runToolLoop(
       }
       iteration++;
 
-      const offered = tools?.definitions() ?? [];
+      // The model is shown only what the user's roles allow: least privilege, not the security
+      // boundary (each MCP server decides again from the caller's own token).
+      const offered = (tools?.definitions() ?? []).filter((d) =>
+        deps.auth.canUse(deps.roles, d.name),
+      );
       progress.partialAnswer = '';
       const calls: ToolCall[] = [];
       for await (const chunk of llm.chat({
@@ -180,24 +214,45 @@ export async function* runToolLoop(
         };
       }
 
-      const prepared = tools.prepare(call);
+      const record = (args: Record<string, unknown>, decided: Decision) =>
+        deps.audit.record({
+          userSub: userId,
+          userRoles: deps.roles,
+          tool: call.name.slice(0, 100),
+          args,
+          requestId: deps.requestId,
+          ...decided,
+        });
+
+      // The role check happens before anything else, including before asking a human to approve.
+      const prepared = tools.prepare(call, (name) => deps.auth.canUse(deps.roles, name));
       let outcome: ToolOutcome;
       if (!prepared.ready) {
-        outcome = prepared.outcome; // unknown tool or bad arguments: the model gets to fix it
+        outcome = prepared.outcome; // forbidden, unknown tool or bad arguments
+        await record(call.arguments, decisionOf(outcome, false));
       } else if (decision && !decision.approved) {
         outcome = { content: DECLINED, isError: true, summary: 'You declined this action.' };
+        await record(decision.approvedArgs, {
+          decision: 'denied',
+          decidedBy: 'api',
+          reason: 'user_declined',
+        });
       } else if (decision) {
         // Run exactly what the human approved, with their approval's id as the idempotency key.
         outcome = await tools.run(prepared.tool, decision.approvedArgs, {
-          userEmail: deps.userEmail,
+          userToken: deps.userToken,
+          requestId: deps.requestId,
           idempotencyKey: decision.actionId,
           signal,
         });
+        await record(decision.approvedArgs, decisionOf(outcome, true));
       } else if (prepared.tool.kind === 'read') {
         outcome = await tools.run(prepared.tool, prepared.args, {
-          userEmail: deps.userEmail,
+          userToken: deps.userToken,
+          requestId: deps.requestId,
           signal,
         });
+        await record(prepared.args, decisionOf(outcome, true));
       } else {
         // A write: stop here and ask a human. Nothing is persisted; the state lives in Redis.
         const state: ResumeState = {

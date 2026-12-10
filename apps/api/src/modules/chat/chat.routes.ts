@@ -87,8 +87,9 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
     const turn = await service.start({
       userId: user.id,
       userName: user.name,
-      userEmail: user.email,
+      userToken: user.token,
       roles: user.roles,
+      requestId: c.get('requestId'),
       request,
       signal: abort.signal,
       logger: c.get('logger'),
@@ -102,7 +103,9 @@ export function createChatRoutes(service: ChatService): Hono<AppEnv> {
     const abort = disconnectSignal(c);
     const turn = await service.confirm({
       userId: user.id,
-      userEmail: user.email,
+      userToken: user.token,
+      roles: user.roles,
+      requestId: c.get('requestId'),
       actionId,
       approve,
       signal: abort.signal,

@@ -5,6 +5,6 @@ export default defineConfig({
   format: ['esm'],
   target: 'node22',
   clean: true,
-  // The contracts package ships TypeScript source, so bundle it in.
-  noExternal: ['@company-ai/contracts'],
+  // The workspace packages ship TypeScript source, so bundle them in.
+  noExternal: ['@company-ai/contracts', '@company-ai/oidc'],
 });

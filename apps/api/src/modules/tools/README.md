@@ -9,9 +9,11 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
     still starts) and retry the down ones in the background every `retryMs`.
   - `definitions()`: tools for the model, named `<server>.<tool>` (`hr.apply_leave`). The
     `idempotencyKey` argument is hidden from the model; the API adds it.
-  - `prepare(call)`: finds the tool and validates the arguments with the zod schema from
-    `@company-ai/contracts`, before any request. A bad call becomes an outcome, not an exception.
-  - `run(tool, args, { userEmail, idempotencyKey?, signal? })`: calls the server (Streamable HTTP via
+  - `prepare(call, canUse?)`: finds the tool and validates the arguments with the zod schema from
+    `@company-ai/contracts`, before any request. A bad call becomes an outcome, not an exception; a
+    tool `canUse` refuses is a `forbidden` outcome (and is not listed in "no such tool" messages).
+  - `run(tool, args, { userToken, requestId?, idempotencyKey?, signal? })`: exchanges the user's token
+    for one with the server's audience, then calls the server (Streamable HTTP via
     `@modelcontextprotocol/sdk`) with a timeout (`TOOL_TIMEOUT_MS`). Always returns a `ToolOutcome`:
     `content` for the model (cut to `TOOL_OUTPUT_MAX_CHARS` with a marker), `summary` for the client
     (never the raw data), and `failure` (`unknown_tool`, `invalid_arguments`, `timeout`, `tool_error`,
@@ -28,8 +30,10 @@ outputMaxChars, confirmTtlSeconds, retryMs })` with
   bound to user + conversation + tool + sha256 of the canonical arguments. `consume` is one Lua script:
   look up, check the user, delete, leave a "used" marker. Concurrent consumers: exactly one wins. A
   stranger gets `not_found` and does not use the action up; a second use gets `already_used`.
-- **Caller identity is an INSECURE placeholder**: the service token (`MCP_SERVICE_TOKEN`) plus a
-  claimed `X-User-Email`. Layer 5 forwards the user's own token.
+- **Caller identity is token exchange, not passthrough** (`identity.exchange.ts`, see ADR 0002): each
+  call swaps the user's API token for a short-lived token with `aud=mcp-<server>` (same subject and
+  roles), cached per (user token, audience) until shortly before it expires. Tool discovery at
+  startup has no user, so it uses the API's own client credentials, exchanged the same way.
 - **Depends on**: `llm` (the `ToolDef` type), `core` (redis, logger, config types).
   **Owns tables**: none (Redis keys `tools:pending:*`, `tools:used:*`).
 - **Test**: `pnpm test apps/api/src/modules/tools` (real MCP servers on random ports via

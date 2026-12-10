@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { ERROR_KIND_META_KEY, FORBIDDEN_KIND } from '@company-ai/contracts';
 import type { Caller } from './mcp-app.js';
 
 /**
@@ -10,6 +11,17 @@ export class ToolError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ToolError';
+  }
+}
+
+/**
+ * The caller is not allowed to do this. Thrown by the service layer, where the rules live. The
+ * message is shown to the model, so it must say nothing about whether the target exists.
+ */
+export class ForbiddenError extends ToolError {
+  constructor(message = 'Forbidden: you are not allowed to do this.') {
+    super(message);
+    this.name = 'ForbiddenError';
   }
 }
 
@@ -29,15 +41,25 @@ export async function runTool(
   try {
     return jsonResult(await body());
   } catch (err) {
+    if (err instanceof ForbiddenError) {
+      return { ...errorResult(err.message), _meta: { [ERROR_KIND_META_KEY]: FORBIDDEN_KIND } };
+    }
     if (err instanceof ToolError) return errorResult(err.message);
     onUnexpected(err);
     return errorResult('The tool failed because of an internal error. Try again later.');
   }
 }
 
-/** The caller's email, for tools that act on "me". Discovery calls carry none. */
+/** The caller's email, for tools that act on "me". The API's discovery token carries none. */
 export function requireCallerEmail(caller: Caller): string {
   if (!caller.email)
-    throw new ToolError('This tool needs to know who is asking, and no user was sent.');
+    throw new ToolError(
+      'This tool needs to know who is asking, and the access token carries no user.',
+    );
   return caller.email;
+}
+
+/** True when the caller has at least one of `roles`. */
+export function callerHasRole(caller: Caller, ...roles: Caller['roles']): boolean {
+  return roles.some((role) => caller.roles.includes(role));
 }

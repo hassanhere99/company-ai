@@ -46,7 +46,8 @@ apps/mcp-slack/           Slack MCP server: post_message; schema `slack`
 apps/web/                 one static chat page (no build step), served at / when WEB_DIR is set
 apps/api/test/            vitest global setup (migrates the test DB)
 packages/contracts/       types/schemas that cross an app boundary (SSE events, MCP tool schemas). No logic.
-packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, service token, db, migrations
+packages/oidc/            JWT verification (jose), known roles, and the fake OpenID provider for tests (`/testkit`)
+packages/mcp-kit/         shared shell of the MCP servers: Streamable HTTP, db, migrations
 integration/              black-box tests: the real API against the real MCP servers (the only place
                           that may import several apps)
 infra/                    docker-compose, `docs/` (the fake Acme policy documents that get ingested)
@@ -61,9 +62,11 @@ docs/                     PLAN.md, LAYER-N.md, adr/
 | `llm`           | `LLMProvider` interface, `OllamaProvider` (streaming NDJSON), `FakeProvider`, typed errors.                                        | none                        |
 | `conversations` | Conversations and their messages (prompt version/hash, context chunk ids, tool calls and results); per-user ownership.             | `conversations`, `messages` |
 | `prompts`       | Versioned system prompt templates (`templates/system.<v>.md`), strict `{{var}}` renderer, sha256 of the template.                  | none                        |
-| `identity`      | Who is calling (id, name, roles). Placeholder (`DEV_USER_*`) until layer 5; use `getCurrentUser(c)`.                               | none                        |
+| `identity`      | Who is calling (id, name, email, roles): verifies the OIDC bearer token, normalises its claims. Use `getCurrentUser(c)`.           | none                        |
+| `auth`          | `rbac.yaml`: which tools each role is SHOWN to the model (validated at startup). A filter, not the security boundary.              | none                        |
 | `rag`           | Ingest markdown docs (heading-aware chunks, embeddings, sha256 skip), retrieve by cosine + role filter + min score.                | `documents`, `chunks`       |
 | `tools`         | MCP client: discovers tools (retries down servers), namespaced `hr.apply_leave`, read/write, runs calls, pending actions in Redis. | none (Redis)                |
+| `audit`         | Append-only `audit_log` of every tool-call decision (who, tool, redacted args, allowed/denied/error, api or server, request id).   | `audit_log`                 |
 | `chat`          | `POST /chat`, `POST /chat/confirm`: retrieve context, the tool loop, confirmation for write tools, stream SSE.                     | none                        |
 
 The MCP servers have their own modules (tables live in the server's Postgres schema):
@@ -72,7 +75,7 @@ The MCP servers have their own modules (tables live in the server's Postgres sch
 | ----------- | ----------- | ------------------------------------------------------------------------------- | ---------------------------------------- |
 | `mcp-hr`    | `employees` | Who works at Acme (the key other HR modules use).                               | `hr.employees`                           |
 | `mcp-hr`    | `leave`     | Balances and requests; `get_leave_balance`, `apply_leave` (rules + idempotent). | `hr.leave_balances`, `hr.leave_requests` |
-| `mcp-hr`    | `salary`    | `get_salary`. No authorization yet (layer 5).                                   | `hr.salaries`                            |
+| `mcp-hr`    | `salary`    | `get_salary` (hr/admin or own), `get_my_salary`. Policy in the service.         | `hr.salaries`                            |
 | `mcp-jira`  | `tickets`   | `create_ticket` (idempotent), `list_my_tickets`.                                | `jira.tickets`                           |
 | `mcp-slack` | `messages`  | `post_message` (idempotent). No real Slack: a row.                              | `slack.messages`                         |
 
@@ -126,8 +129,10 @@ Files appear only when needed. Look at `modules/health` for a working example.
   and the API. Business rules live in the MCP server's service, not only in the schema.
 - Tool problems (bad arguments, errors, timeouts) go back to the model as tool results; tool output
   is capped before the model sees it, and the client only gets a summary of it.
-- MCP caller identity is an INSECURE placeholder in layer 4 (service token + `X-User-Email`).
-  Layer 5 replaces it. Do not build on it.
+- MCP caller identity comes only from a verified JWT whose `aud` is that server. The API never
+  forwards the user's token (the MCP spec forbids token passthrough): it exchanges it per server
+  (RFC 8693). There is no shared secret and no identity header. Authorization rules that matter
+  live in each server's service layer; the API's `rbac.yaml` only filters what the model is shown.
 
 ## How to add a module
 

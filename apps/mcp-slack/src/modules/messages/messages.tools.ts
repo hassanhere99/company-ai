@@ -1,5 +1,5 @@
 import { PostMessageInputSchema } from '@company-ai/contracts';
-import { requireCallerEmail, runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
+import { runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { MessagesService } from './messages.service.js';
 
@@ -16,7 +16,7 @@ export function registerMessageTools(
     },
     (input) =>
       runTool(
-        () => service.post(requireCallerEmail(caller), input),
+        () => service.post(caller, input),
         (err) => logger.error({ err }, 'slack tool failed'),
       ),
   );

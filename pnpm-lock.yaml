@@ -44,6 +44,9 @@ importers:
       '@company-ai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.0)
@@ -96,6 +99,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -124,6 +130,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -152,6 +161,9 @@ importers:
       '@company-ai/mcp-kit':
         specifier: workspace:*
         version: link:../../packages/mcp-kit
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -192,12 +204,21 @@ importers:
       '@company-ai/mcp-slack':
         specifier: workspace:*
         version: link:../apps/mcp-slack
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../packages/oidc
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(postgres@4.3.0)
       hono:
         specifier: ^5.0.0
         version: 5.0.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/contracts:
     dependencies:
@@ -207,6 +228,12 @@ importers:
 
   packages/mcp-kit:
     dependencies:
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@company-ai/oidc':
+        specifier: workspace:*
+        version: link:../oidc
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.0)
@@ -225,6 +252,24 @@ importers:
       postgres:
         specifier: ^4.3.0
         version: 4.3.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/oidc:
+    dependencies:
+      '@company-ai/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@hono/node-server':
+        specifier: ^2.1.11
+        version: 2.1.11(hono@5.0.0)
+      hono:
+        specifier: ^5.0.0
+        version: 5.0.0
+      jose:
+        specifier: ^6.1.0
+        version: 6.3.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7

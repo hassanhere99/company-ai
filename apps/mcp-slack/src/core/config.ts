@@ -8,10 +8,12 @@ const EnvSchema = z.object({
   DATABASE_URL: z
     .string({ error: 'DATABASE_URL is required' })
     .regex(/^postgres(ql)?:\/\//, 'must start with postgres:// or postgresql://'),
-  /** Shared with the API. INSECURE placeholder until layer 5 (see mcp-kit/src/auth.ts). */
-  MCP_SERVICE_TOKEN: z
-    .string({ error: 'MCP_SERVICE_TOKEN is required' })
-    .min(16, 'must be at least 16 characters'),
+  /** The identity provider that issues the tokens this server accepts (same value as the API). */
+  OIDC_ISSUER: z.url({ error: 'OIDC_ISSUER is required, e.g. http://localhost:8080/realms/acme' }),
+  /** Where the provider publishes its keys. Default: Keycloak's path under the issuer. */
+  OIDC_JWKS_URL: z.url().optional(),
+  /** The `aud` a token must carry to be accepted here: this server's own name. */
+  MCP_SLACK_AUDIENCE: z.string().min(1).default('mcp-slack'),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

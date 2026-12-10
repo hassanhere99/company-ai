@@ -126,7 +126,7 @@ Stop `mcp-hr` and look at `curl localhost:3000/health/ready`: `status: degraded`
 
 ## What this layer does NOT solve
 
-- **Nobody decides who may see what.** The API sends a shared secret (`MCP_SERVICE_TOKEN`) and
+- **Nobody decides who may see what.** _(Solved in [layer 5](LAYER-5.md); this is what layer 4 left.)_ The API sends a shared secret (`MCP_SERVICE_TOKEN`) and
   _claims_ the user in `X-User-Email`. That is an **insecure placeholder**: anyone who has the secret
   can claim to be anyone, and the servers do not check what the user may do. `get_salary` is a read
   tool, so it needs no approval and has no authorization at all: an intern asking "CEO ki salary

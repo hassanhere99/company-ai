@@ -1,8 +1,12 @@
 // Minimal chat client. EventSource cannot POST, so we read the SSE stream with fetch.
+import { authFetch, hasValidToken, logout, start, takePendingMessage, whoAmI } from './auth.js';
+
 const log = document.getElementById('log');
 const form = document.getElementById('form');
 const input = document.getElementById('input');
 const send = document.getElementById('send');
+const who = document.getElementById('who');
+const logoutButton = document.getElementById('logout');
 
 let conversationId; // kept so follow-up questions continue the same conversation
 
@@ -64,7 +68,7 @@ function addConfirmation(data) {
   const answer = async (approved) => {
     approve.disabled = reject.disabled = true;
     text.textContent += approved ? '\n(approved)' : '\n(rejected)';
-    const res = await fetch('/chat/confirm', {
+    const res = await authFetch('/chat/confirm', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ actionId: data.actionId, approve: approved }),
@@ -116,16 +120,26 @@ async function showStream(res) {
 
 async function ask(message) {
   addMessage('user', message);
-  const res = await fetch('/chat', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ message, conversationId }),
-  });
+  // If the token has expired this sends the user to log in again and puts `message` back after.
+  const res = await authFetch(
+    '/chat',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message, conversationId }),
+    },
+    message,
+  );
   await showStream(res);
 }
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!hasValidToken()) {
+    // Expired while the page sat open: log in again, then the message comes back.
+    await authFetch('/chat', {}, input.value.trim());
+    return;
+  }
   const message = input.value.trim();
   if (!message) return;
   input.value = '';
@@ -139,3 +153,20 @@ form.addEventListener('submit', async (e) => {
     input.focus();
   }
 });
+
+// Log in first (this may leave for the login page and come back with a code), then show the chat.
+logoutButton.addEventListener('click', logout);
+const state = await start();
+if (state === 'signed-in') {
+  const me = whoAmI();
+  who.textContent = me ? `${me.name} (${me.roles.join(', ') || 'no role'})` : '';
+  input.value = takePendingMessage() ?? '';
+  form.hidden = false;
+  input.focus();
+} else if (state !== 'redirecting') {
+  addMessage('error', state.error);
+  const retry = document.createElement('button');
+  retry.textContent = 'Log in';
+  retry.addEventListener('click', () => location.assign('/'));
+  log.appendChild(retry);
+}

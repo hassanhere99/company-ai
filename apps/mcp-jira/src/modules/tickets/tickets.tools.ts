@@ -1,5 +1,5 @@
 import { CreateTicketInputSchema, ListMyTicketsArgsSchema } from '@company-ai/contracts';
-import { requireCallerEmail, runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
+import { runTool, type Caller, type Logger } from '@company-ai/mcp-kit';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { TicketsService } from './tickets.service.js';
 
@@ -17,7 +17,7 @@ export function registerTicketTools(
       inputSchema: CreateTicketInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    (input) => runTool(() => service.create(requireCallerEmail(caller), input), onUnexpected),
+    (input) => runTool(() => service.create(caller, input), onUnexpected),
   );
 
   mcp.registerTool(
@@ -27,6 +27,6 @@ export function registerTicketTools(
       inputSchema: ListMyTicketsArgsSchema,
       annotations: { readOnlyHint: true },
     },
-    () => runTool(() => service.listMine(requireCallerEmail(caller)), onUnexpected),
+    () => runTool(() => service.listMine(caller), onUnexpected),
   );
 }

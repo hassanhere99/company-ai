@@ -11,8 +11,8 @@ CI needs no API key and no GPU.
 - Conventions for people and agents: [AGENTS.md](AGENTS.md)
 - Layer docs: [docs/LAYER-0.md](docs/LAYER-0.md) (foundation), [docs/LAYER-1.md](docs/LAYER-1.md)
   (the API call), [docs/LAYER-2.md](docs/LAYER-2.md) (system prompt),
-  [docs/LAYER-3.md](docs/LAYER-3.md) (RAG), [docs/LAYER-4.md](docs/LAYER-4.md) (MCP tools); more land
-  with each PR
+  [docs/LAYER-3.md](docs/LAYER-3.md) (RAG), [docs/LAYER-4.md](docs/LAYER-4.md) (MCP tools),
+  [docs/LAYER-5.md](docs/LAYER-5.md) (login, roles, token exchange); more land with each PR
 
 ## Quickstart (laptop, no GPU)
 
@@ -21,12 +21,16 @@ Needs Node 22, pnpm 10 and Docker.
 ```bash
 pnpm install
 cp .env.example .env
-docker compose -f infra/docker-compose.yml up -d    # postgres, redis, ollama, jaeger
+docker compose -f infra/docker-compose.yml up -d    # postgres, redis, ollama, jaeger, keycloak
 pnpm db:migrate                                     # vector extension + chat tables
 pnpm dev                                            # API on :3000 and the MCP servers on :3101-3103
 curl localhost:3000/health/ready                    # {"status":"ok", ...}
 open http://localhost:3000                          # the chat page (layer 1)
 ```
+
+The chat page sends you to Keycloak (layer 5): log in as `alice` (intern), `bob` (employee), `carol`
+(hr) or `dave` (admin), password `<name>-dev-password`. Keycloak takes about a minute to start. To work
+without it set `AUTH_MODE=dev` and `MCP_SERVERS=[]` in `.env` (the MCP servers need real tokens).
 
 Models are only needed from layer 1 onward. Without a GPU, the 1.5b model is comfortable and the 7b
 model is slow but works:

@@ -1,15 +1,22 @@
 import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
+import { createTokenVerifier, defaultJwksUrl } from '@company-ai/oidc';
 import { sql } from 'drizzle-orm';
 import type { Config } from './core/config.js';
 import { createDb, type Db } from './core/db.js';
 import { createHttpApp } from './core/http.js';
 import type { Logger } from './core/logger.js';
 import { createRedis } from './core/redis.js';
+import { createAuditService } from './modules/audit/index.js';
+import { createAuthService } from './modules/auth/index.js';
 import { createChatRoutes, createChatService } from './modules/chat/index.js';
 import { createConversationsService } from './modules/conversations/index.js';
 import { createHealthRoutes, createHealthService } from './modules/health/index.js';
-import { createIdentityMiddleware } from './modules/identity/index.js';
+import {
+  createDevIdentity,
+  createOidcIdentity,
+  createTokenExchanger,
+} from './modules/identity/index.js';
 import { createLlmProvider, type LLMProvider } from './modules/llm/index.js';
 import { createPromptsService } from './modules/prompts/index.js';
 import { createRagService } from './modules/rag/index.js';
@@ -40,6 +47,34 @@ export function createIngestApp(config: Config) {
   return { rag: createRag(db, createLlmProvider(config), config), close };
 }
 
+/** Who is calling: a verified OIDC token, or (dev only) one fixed person. */
+function createIdentity(config: Config, logger: Logger) {
+  if (config.AUTH_MODE === 'dev') {
+    // loadConfig already refuses this; a hand-built Config must not slip past it.
+    if (config.NODE_ENV === 'production') {
+      throw new Error('AUTH_MODE=dev is not allowed when NODE_ENV=production');
+    }
+    logger.warn(
+      { user: config.DEV_USER_ID },
+      'AUTH_MODE=dev: NOT authenticating anyone, every request acts as the dev user',
+    );
+    return createDevIdentity({
+      devUserId: config.DEV_USER_ID,
+      devUserName: config.DEV_USER_NAME,
+      devUserEmail: config.DEV_USER_EMAIL,
+      devUserRoles: config.DEV_USER_ROLES,
+    });
+  }
+  if (!config.OIDC_ISSUER) throw new Error('OIDC_ISSUER is required when AUTH_MODE=oidc');
+  return createOidcIdentity({
+    verifier: createTokenVerifier({
+      issuer: config.OIDC_ISSUER,
+      audience: config.OIDC_AUDIENCE,
+      jwksUrl: config.OIDC_JWKS_URL ?? defaultJwksUrl(config.OIDC_ISSUER),
+    }),
+  });
+}
+
 /**
  * Composition root. The only place where modules are constructed and wired together.
  * Every other file receives its dependencies as arguments.
@@ -50,6 +85,8 @@ export function createApp(
   /** Tests inject a scripted model; production leaves this empty and gets the configured one. */
   overrides: { llm?: LLMProvider } = {},
 ) {
+  // First, so a refused configuration (dev auth in production) opens no connections.
+  const identity = createIdentity(config, logger);
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = createRedis(config.REDIS_URL);
   // Without an error listener ioredis would crash the process on connection errors.
@@ -57,10 +94,17 @@ export function createApp(
 
   // No MCP_SERVERS = no tools: the chat is then plain retrieval-augmented Q&A, as in layer 3.
   const tools =
-    config.MCP_SERVERS.length > 0 && config.MCP_SERVICE_TOKEN
+    config.MCP_SERVERS.length > 0 && config.OIDC_ISSUER && config.OIDC_CLIENT_SECRET
       ? createToolsService({
           servers: config.MCP_SERVERS,
-          serviceToken: config.MCP_SERVICE_TOKEN,
+          // Not the user's token: a token exchanged for each server (ADR 0002).
+          tokens: createTokenExchanger({
+            tokenUrl:
+              config.OIDC_TOKEN_URL ??
+              `${config.OIDC_ISSUER.replace(/\/$/, '')}/protocol/openid-connect/token`,
+            clientId: config.OIDC_CLIENT_ID,
+            clientSecret: config.OIDC_CLIENT_SECRET,
+          }),
           redis,
           logger,
           timeoutMs: config.TOOL_TIMEOUT_MS,
@@ -93,6 +137,9 @@ export function createApp(
     optional: ['mcp'],
   });
 
+  // Reads and validates rbac.yaml now: an unknown tool or role stops startup.
+  const auth = createAuthService({ rbacFile: resolve(config.RBAC_FILE) });
+  const audit = createAuditService({ db, logger });
   const conversations = createConversationsService({ db });
   const llm = overrides.llm ?? createLlmProvider(config);
   const rag = createRag(db, llm, config);
@@ -107,6 +154,8 @@ export function createApp(
     model: config.MODEL_SMALL,
     toolModel: config.MODEL_BIG,
     tools,
+    auth,
+    audit,
     maxToolIterations: config.TOOL_MAX_ITERATIONS,
     prompts,
     rag,
@@ -116,15 +165,7 @@ export function createApp(
 
   const app = createHttpApp(logger);
   app.route('/health', createHealthRoutes(health));
-  app.use(
-    '/chat/*',
-    createIdentityMiddleware({
-      devUserId: config.DEV_USER_ID,
-      devUserName: config.DEV_USER_NAME,
-      devUserEmail: config.DEV_USER_EMAIL,
-      devUserRoles: config.DEV_USER_ROLES,
-    }),
-  );
+  app.use('/chat/*', identity);
   app.route('/chat', createChatRoutes(chat));
   // Last, so it can never shadow an API route. Serves apps/web (index.html at /).
   if (config.WEB_DIR) app.use('/*', serveStatic({ root: resolve(config.WEB_DIR) }));

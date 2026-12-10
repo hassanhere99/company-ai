@@ -4,6 +4,7 @@ export type {
   ConsumeResult,
   PendingAction,
   PendingActions,
+  McpTokenProvider,
   PendingSave,
   Prepared,
   RegisteredTool,
@@ -14,3 +15,4 @@ export type {
   ToolRunContext,
   ToolsService,
 } from './tools.types.js';
+export type { McpConnector, RemoteResult, RemoteTool } from './tools.client.js';

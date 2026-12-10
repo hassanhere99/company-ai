@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import type { Role } from '@company-ai/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL } from '../../../test/test-env.js';
 import { createDb } from '../../core/db.js';
 import { createHttpApp } from '../../core/http.js';
 import { createLogger } from '../../core/logger.js';
 import { createConversationsService } from '../conversations/index.js';
-import { createIdentityMiddleware } from '../identity/index.js';
+import { createDevIdentity } from '../identity/index.js';
 import {
   createFakeProvider,
   LLMProviderError,
@@ -16,7 +17,15 @@ import {
 } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
 import { createRagService, type RagService } from '../rag/index.js';
-import { answerOf, chatEvents, doneOf, parseSse, post } from './chat.testkit.js';
+import {
+  answerOf,
+  chatEvents,
+  doneOf,
+  parseSse,
+  post,
+  permissiveAuth,
+  recordingAudit,
+} from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 
 // The rag tables are shared with rag.service.test.ts; test files run one after the other.
@@ -30,7 +39,7 @@ const prompts = createPromptsService({
   dir: fileURLToPath(new URL('../prompts/templates', import.meta.url)),
   version: 'v2',
 });
-const ALL_ROLES = ['intern', 'employee', 'hr', 'admin'];
+const ALL_ROLES: Role[] = ['intern', 'employee', 'hr', 'admin'];
 const ragConfig = {
   model: 'nomic-embed-text',
   identity: 'fake:nomic-embed-text',
@@ -55,13 +64,13 @@ beforeAll(async () => {
 
 function build(
   llm: LLMProvider,
-  options: { roles?: string[]; rag?: Pick<RagService, 'retrieve'>; budget?: number } = {},
+  options: { roles?: Role[]; rag?: Pick<RagService, 'retrieve'>; budget?: number } = {},
 ) {
   const user = `user-${randomUUID()}`;
   const app = createHttpApp(logger);
   app.use(
     '/chat/*',
-    createIdentityMiddleware({
+    createDevIdentity({
       devUserId: user,
       devUserName: 'Sara Khan',
       devUserEmail: 'sara.khan@acme.test',
@@ -76,6 +85,8 @@ function build(
         conversations,
         model: 'test-model',
         toolModel: 'test-model-big',
+        auth: permissiveAuth,
+        audit: recordingAudit(),
         maxToolIterations: 5,
         prompts,
         rag: options.rag ?? createRagService({ db, llm, config: ragConfig }),

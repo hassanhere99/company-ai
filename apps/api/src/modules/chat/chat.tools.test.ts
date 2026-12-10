@@ -9,16 +9,17 @@ import { createHttpApp } from '../../core/http.js';
 import { createLogger } from '../../core/logger.js';
 import { createRedis } from '../../core/redis.js';
 import { createConversationsService } from '../conversations/index.js';
-import { createIdentityMiddleware } from '../identity/index.js';
+import { createTokenVerifier } from '@company-ai/oidc';
+import {
+  startTestIssuer,
+  TEST_API_CLIENT_ID,
+  TEST_API_CLIENT_SECRET,
+} from '@company-ai/oidc/testkit';
+import { createOidcIdentity, createTokenExchanger } from '../identity/index.js';
 import { createFakeProvider, type FakeRule, type LLMProvider } from '../llm/index.js';
 import { createPromptsService } from '../prompts/index.js';
 import { createToolsService } from '../tools/index.js';
-import {
-  startFakeMcp,
-  TEST_SERVICE_TOKEN,
-  type FakeMcpServer,
-  type FakeTool,
-} from '../../../test/fake-mcp.js';
+import { startFakeMcp, type FakeMcpServer, type FakeTool } from '../../../test/fake-mcp.js';
 import {
   answerOf,
   chatEvents,
@@ -27,7 +28,9 @@ import {
   confirmEvents,
   doneOf,
   parseSse,
+  permissiveAuth,
   post,
+  recordingAudit,
 } from './chat.testkit.js';
 import { createChatRoutes, createChatService } from './index.js';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +43,14 @@ const prompts = createPromptsService({
   dir: fileURLToPath(new URL('../prompts/templates', import.meta.url)),
   version: 'v3',
 });
+const idp = await startTestIssuer();
+const exchanger = createTokenExchanger({
+  tokenUrl: idp.tokenUrl,
+  clientId: TEST_API_CLIENT_ID,
+  clientSecret: TEST_API_CLIENT_SECRET,
+});
 afterAll(async () => {
+  await idp.close();
   redis.disconnect();
   await close();
 });
@@ -86,8 +96,8 @@ interface Options {
 
 async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Options) {
   const tools = createToolsService({
-    servers: servers.map((s) => ({ name: s.name, url: s.server.url })),
-    serviceToken: TEST_SERVICE_TOKEN,
+    servers: servers.map((s) => ({ name: s.name, url: s.server.url, audience: 'mcp-hr' })),
+    tokens: exchanger,
     redis,
     logger,
     timeoutMs: 2000,
@@ -105,13 +115,16 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
     const app = createHttpApp(logger);
     app.use(
       '/chat/*',
-      createIdentityMiddleware({
-        devUserId: userId,
-        devUserName: 'Dev User',
-        devUserEmail: email,
-        devUserRoles: ['intern'],
+      createOidcIdentity({
+        verifier: createTokenVerifier({
+          issuer: idp.issuer,
+          audience: 'company-ai-api',
+          jwksUrl: idp.jwksUrl,
+        }),
       }),
     );
+    // Every request carries this user's API token, as a logged-in browser's would.
+    const token = idp.userToken({ sub: userId, name: 'Dev User', email, roles: ['intern'] });
     app.route(
       '/chat',
       createChatRoutes(
@@ -121,6 +134,8 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
           model: 'small-model',
           toolModel: 'big-model',
           tools,
+          auth: permissiveAuth,
+          audit: recordingAudit(),
           maxToolIterations,
           prompts,
           rag: { retrieve: () => Promise.resolve([]) },
@@ -130,14 +145,24 @@ async function setup({ fake, servers, toolsOptions, maxToolIterations = 5 }: Opt
         }),
       ),
     );
-    return { app, userId };
+    const withToken = {
+      request: async (path: string, init: RequestInit) =>
+        app.request(path, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            authorization: `Bearer ${await token}`,
+          },
+        }),
+    };
+    return { app: withToken, userId };
   };
   return { tools, appFor };
 }
 
 async function startHr(extra: FakeTool[] = [], port = 0) {
   const hr = hrServer(extra);
-  const server = await startFakeMcp(hr.tools, port);
+  const server = await startFakeMcp(hr.tools, { idp, port });
   cleanup.push(() => server.close());
   return { ...hr, server };
 }
@@ -199,7 +224,7 @@ describe('a read tool, end to end', () => {
     ]);
     expect(fake.calls[1]?.messages[3]).toMatchObject({ toolName: 'hr__get_leave_balance' });
     // It acted as the caller.
-    expect(hr.server.calls).toEqual([
+    expect(hr.server.calls).toMatchObject([
       { tool: 'get_leave_balance', args: {}, email: 'dev.user@acme.test' },
     ]);
 
@@ -624,7 +649,7 @@ describe('without any tool server', () => {
   });
 
   it('a server that was down at startup: the chat works without its tools', async () => {
-    const dead = await startFakeMcp([]);
+    const dead = await startFakeMcp([], { idp });
     await dead.close();
     const fake = createFakeProvider();
     const { appFor, tools } = await setup({ fake, servers: [{ name: 'hr', server: dead }] });

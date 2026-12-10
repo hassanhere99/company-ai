@@ -13,7 +13,10 @@
     "@company-ai/mcp-jira": "workspace:*",
     "@company-ai/mcp-kit": "workspace:*",
     "@company-ai/mcp-slack": "workspace:*",
+    "@company-ai/oidc": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.0"
+    "hono": "^5.0.0",
+    "zod": "^4.6.7"
   }
 }
