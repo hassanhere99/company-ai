@@ -297,6 +297,87 @@ describe('ingest', () => {
   });
 });
 
+describe('generation (what caches key on)', () => {
+  it('goes up on every ingest that adds, changes or prunes a document, and on nothing else', async () => {
+    const dir = await copyDocs();
+    const { rag } = build();
+    const g0 = await rag.generation();
+
+    await rag.ingest(dir); // eight documents added
+    const g1 = await rag.generation();
+    expect(g1).toBeGreaterThan(g0);
+
+    await rag.ingest(dir); // nothing changed
+    expect(await rag.generation()).toBe(g1);
+
+    const file = join(dir, 'leave-policy.md');
+    await writeFile(file, (await readFile(file, 'utf8')).replaceAll('10 sick', '12 sick'));
+    await rag.ingest(dir); // one document changed
+    const g2 = await rag.generation();
+    expect(g2).toBeGreaterThan(g1);
+
+    await rag.ingest(dir, { force: true }); // forced re-embedding changes the chunk rows
+    const g3 = await rag.generation();
+    expect(g3).toBeGreaterThan(g2);
+
+    await rm(join(dir, 'holidays-2026.md'));
+    await rag.ingest(dir); // deleted file, but no --prune: the knowledge base is the same
+    expect(await rag.generation()).toBe(g3);
+    await rag.ingest(dir, { prune: true }); // now it is gone for retrieval too
+    expect(await rag.generation()).toBeGreaterThan(g3);
+  });
+
+  it('is bumped together with the data: a reader never sees new chunks under the old number', async () => {
+    const dir = await copyDocs();
+    const { rag } = build();
+    await rag.ingest(dir);
+    const before = await rag.generation();
+    const repo = createRagRepo(db);
+    // A transaction that fails after writing the document must not move the generation.
+    await expect(
+      repo.replaceDocument({
+        sourcePath: 'x.md',
+        title: 'X',
+        aclRoles: ['hr'],
+        sha256: 'x',
+        embeddingModel: 'fake:nomic-embed-text',
+        chunks: [
+          {
+            ord: 0,
+            headingPath: 'X',
+            content: 'X',
+            embedding: [1, 2, 3], // wrong width: the insert fails
+            quarantined: false,
+            quarantineReason: null,
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(await rag.generation()).toBe(before);
+  });
+});
+
+describe('retrieve with a precomputed query embedding', () => {
+  it('reuses the vector it is given and does not embed the question again', async () => {
+    const embedSpy = vi.fn<LLMProvider['embed']>((texts, model) =>
+      createFakeProvider().embed(texts, model),
+    );
+    const { rag } = build({}, { ...createFakeProvider(), embed: embedSpy });
+    await rag.ingest(DOCS);
+    const vector = await rag.embedQuery('how many sick leaves do I get');
+    const calls = embedSpy.mock.calls.length;
+
+    const found = await rag.retrieve('how many sick leaves do I get', {
+      roles: ALL_ROLES,
+      queryEmbedding: vector,
+    });
+
+    expect(embedSpy.mock.calls.length).toBe(calls);
+    expect(found[0]?.title).toBe('Leave Policy');
+    expect(rag.embeddingIdentity).toBe('fake:nomic-embed-text');
+  });
+});
+
 describe('retrieve', () => {
   it('ranks the leave policy first for "how many sick leaves do I get"', async () => {
     const { rag } = build();

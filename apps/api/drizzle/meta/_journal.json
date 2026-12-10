@@ -71,6 +71,13 @@
       "when": 1796905506159,
       "tag": "0009_message-cached",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796905581620,
+      "tag": "0010_kb-generation",
+      "breakpoints": true
     }
   ]
 }

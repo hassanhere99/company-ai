@@ -1,5 +1,8 @@
+import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
+  check,
   index,
   integer,
   pgTable,
@@ -55,4 +58,19 @@ export const chunks = pgTable(
     // Approximate nearest neighbours by cosine distance (`<=>`).
     index('chunks_embedding_hnsw_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
   ],
+);
+
+/**
+ * One row (id = 1): the knowledge base's generation. It goes up by one in the same transaction as
+ * every change to what retrieval can return (a document added, changed or deleted), and never goes
+ * down. Anything derived from the knowledge base, such as cached answers, puts the generation in its
+ * key, so a change makes the old entries unreachable without anyone flushing anything.
+ */
+export const kbState = pgTable(
+  'kb_state',
+  {
+    id: integer('id').primaryKey().default(1),
+    generation: bigint('generation', { mode: 'number' }).notNull().default(0),
+  },
+  (t) => [check('kb_state_single_row', sql`${t.id} = 1`)],
 );

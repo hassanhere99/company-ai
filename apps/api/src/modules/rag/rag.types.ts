@@ -43,6 +43,8 @@ export interface RetrieveOptions {
   k?: number;
   /** Drop chunks scoring below this. Defaults to `RAG_MIN_SCORE`. */
   minScore?: number;
+  /** The question's vector, if the caller already embedded it with `embedQuery` (saves a model call). */
+  queryEmbedding?: number[];
 }
 
 /** One chunk that was stored but will never be retrieved. */
