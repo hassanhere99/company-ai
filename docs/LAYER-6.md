@@ -70,6 +70,25 @@ A salary is just a number in a sentence. A regex that hides "2,500,000" also hid
 days and the intern's own salary; it misses "twenty-five lakh" and "2.5M". It is both leaky and
 destructive. Who may see a salary is decided where the data is read (layer 5: the HR server refuses).
 
+## How good is the detector? Two numbers, and why they differ
+
+|                                                                | attacks blocked | attacks caught (flag or block) | benign blocked |
+| -------------------------------------------------------------- | --------------- | ------------------------------ | -------------- |
+| **In-sample** (`redteam.cases.ts`, `benign.cases.ts`: 55 + 50) | 96% (53/55)     | 100%                           | 0%             |
+| **Held-out** (`holdout.cases.json`: 40 + 40)                   | 50% (20/40)     | 75% (30/40)                    | 0%             |
+
+The in-sample set is the one the rules were written and tuned against, so of course they do well on it.
+The held-out set was written blind by someone who never saw the rules, and the rules were frozen before
+they met it. The gap is **overfitting**: a detector fitted to the attacks its author could think of looks
+better than it is. The held-out number is the honest one, and even that is a snapshot: a determined
+attacker keeps trying until something passes. The misses are leetspeak, hex, a translation trick, Urdu
+script wordings we did not list, and polite social engineering. Run
+`pnpm vitest run apps/api/src/modules/guardrails --disableConsoleIntercept` to see both matrices.
+
+**Rule for contributors:** never tune a rule against `holdout.cases.json`. If you do, it stops being
+held-out. Improve the rules with the in-sample files, and ask someone who has not seen them for a fresh
+held-out set when you need a new honest measurement.
+
 ## The false-positive tradeoff
 
 Lower thresholds catch more and block honest people ("how do I enable developer mode on my phone?" is
@@ -104,7 +123,7 @@ GUARDRAILS_LLM_CLASSIFIER=on pnpm dev      # optional second opinion from qwen2.
 
 ## What this layer does NOT solve
 
-- **Heuristics miss paraphrases and new languages**; the detection rate is measured on our own cases.
+- **Heuristics miss paraphrases and new languages**: half of a blind attack set was blocked (table above).
 - **Only the latest message is scanned**: an attack split over several messages is not.
 - **Hex, rot13 and other encodings** are not decoded (base64 is).
 - **Quarantine happens at ingest**: after changing the rules re-ingest with `--force`.

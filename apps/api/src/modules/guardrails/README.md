@@ -37,5 +37,7 @@ allowedEmails })` wraps the model's stream. `push(delta)` returns the text that 
 - **Tests as data**: `redteam.cases.ts` (attacks) and `benign.cases.ts` (legitimate texts that
   must not be blocked). Add a case there and `guardrails.eval.test.ts` runs it; it prints a
   confusion matrix and asserts at least 90% detection and zero benign blocks.
+- **Held-out set** (`holdout.cases.json`, `guardrails.holdout.test.ts`): written blind; never tune a rule
+  against it (see the header of the test). It prints its own confusion matrix and asserts weak floors.
 - **Depends on**: `llm` (types, for the classifier). **Owns tables**: none.
 - **Test**: `pnpm test apps/api/src/modules/guardrails`.
