@@ -103,3 +103,19 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: pnpm eval:gate --base "${BASE_SHA:-HEAD~1}"
+
+  # Every image must build from a clean checkout. Nothing is pushed: a registry is a deployment decision.
+  docker-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, mcp-hr, mcp-jira, mcp-slack]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build company-ai/${{ matrix.app }}
+        run: docker build -f apps/${{ matrix.app }}/Dockerfile -t company-ai/${{ matrix.app }}:ci .
+      - name: The image runs as a non-root user
+        run: |
+          user=$(docker run --rm --entrypoint id company-ai/${{ matrix.app }}:ci -un)
+          test "$user" = node

@@ -1,0 +1,13 @@
+# TLS is Caddy's job: it gets and renews certificates for these two names by itself (they must resolve to
+# this machine, with ports 80 and 443 open). Everything else stays on the private Docker network.
+{$CHAT_DOMAIN} {
+	encode zstd gzip
+	# The API streams answers (server-sent events): do not buffer them.
+	reverse_proxy api:3000 {
+		flush_interval -1
+	}
+}
+
+{$AUTH_DOMAIN} {
+	reverse_proxy keycloak:8080
+}

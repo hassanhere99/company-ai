@@ -1,8 +1,16 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { existsSync } from 'node:fs';
 
-export const MIGRATIONS_FOLDER = new URL('../../drizzle', import.meta.url).pathname;
+/**
+ * `drizzle/` sits next to `src/` when running from source (this file is in src/core) and next to
+ * `dist/` in the production bundle (the code is in dist/): take whichever exists.
+ */
+export const MIGRATIONS_FOLDER =
+  [new URL('../../drizzle', import.meta.url), new URL('../drizzle', import.meta.url)]
+    .map((url) => url.pathname)
+    .find((path) => existsSync(path)) ?? new URL('../../drizzle', import.meta.url).pathname;
 
 const MIGRATION_LOCK = 727_001;
 
