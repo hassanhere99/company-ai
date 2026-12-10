@@ -90,6 +90,13 @@ export function findPii(text: string, options: RedactOptions = {}): PiiMatch[] {
   return result;
 }
 
+/** The email addresses in `text`, lower-cased. */
+export function findEmails(text: string): string[] {
+  return findPii(text)
+    .filter((m) => m.kind === 'email')
+    .map((m) => text.slice(m.start, m.end).toLowerCase());
+}
+
 export function emptyCounts(): PiiCounts {
   return { email: 0, phone: 0, cnic: 0, iban: 0, card: 0 };
 }

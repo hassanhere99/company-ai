@@ -4,7 +4,7 @@ import type { Logger } from '../../core/logger.js';
 import type { AuditService } from '../audit/index.js';
 import type { AuthService } from '../auth/index.js';
 import type { ConversationsService, StoredMessage } from '../conversations/index.js';
-import type { GuardrailsService, Turn } from '../guardrails/index.js';
+import { findEmails, type GuardrailsService, type Turn } from '../guardrails/index.js';
 import { LLMAbortedError, type LLMProvider, type Msg } from '../llm/index.js';
 import type { PromptsService } from '../prompts/index.js';
 import type { RagService } from '../rag/index.js';
@@ -60,6 +60,8 @@ export interface ChatService {
     userId: string;
     /** Shown to the model in the system prompt. */
     userName: string;
+    /** The caller's own email: it may appear in answers, other people's are redacted. */
+    email: string;
     /** From this request's token. Decide which documents are retrieved and which tools are offered. */
     roles: Role[];
     /** The HTTP request id, recorded with every tool decision. */
@@ -178,7 +180,7 @@ export function createChatService({
   });
 
   return {
-    async start({ userId, userName, userToken, roles, requestId, request, signal, logger }) {
+    async start({ userId, userName, email, userToken, roles, requestId, request, signal, logger }) {
       const conversationId = request.conversationId ?? (await conversations.create(userId)).id;
       const history = request.conversationId
         ? await conversations.loadHistory(userId, conversationId)
@@ -246,7 +248,12 @@ export function createChatService({
             args: { score: verdict.score, rules: verdict.rules, classifier: verdict.classifier },
           });
         }
-        const turn = guardrails.newTurn({ flagged });
+        const turn = guardrails.newTurn({
+          flagged,
+          language: verdict.language,
+          // Emails the caller typed may be echoed back; anyone else's is redacted from the answer.
+          allowedEmails: [...(email ? [email] : []), ...findEmails(request.message)],
+        });
 
         const retrieved = await rag.retrieve(request.message, { roles });
         const fitted = buildPrompt({

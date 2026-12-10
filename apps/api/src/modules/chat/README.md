@@ -40,6 +40,15 @@ approves or rejects a write action the model proposed.
   audited as `guardrail.tool_output` / `denied`. Our own tool messages (refusals, unknown tool) are not
   wrapped. The markers' boundary and the canary are stored with a pending action, so `/chat/confirm`
   continues with the same ones.
+- **Guardrails, output side (layer 6)**: each model call's stream goes through `turn.outputGuard()`.
+  Stage 1, the canary: the per-process secret in the system prompt; if it appears (even split across
+  tokens) the model is no longer read, the safe text before it is sent, a refusal replaces the rest,
+  the answer is stored and `done` is sent (not `error`), audited as `guardrail.output` /
+  `system_prompt_leak`. Stage 2, redaction: emails, PK phones, CNICs, IBANs, Luhn-valid cards are
+  replaced by `[... redacted]` while streaming (a ~40 character tail is held back and released at the
+  end, or when the model fails). Client, database and the next model round only see redacted text;
+  a redaction is audited as `pii_redacted` with counts. The caller's own email and any email they
+  typed are kept. Salaries are not touched (authorization's job).
 - **`POST /chat/confirm`** `{ actionId, approve }`: same user only. 404 for an unknown, expired or
   someone else's action, 409 if it was already answered (all before streaming). Approve runs the
   tool with `idempotencyKey = actionId` and the exact arguments the human saw, then resumes the loop

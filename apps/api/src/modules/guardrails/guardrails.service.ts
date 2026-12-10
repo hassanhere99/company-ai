@@ -9,7 +9,6 @@ import {
   refusalFor,
   type ReplyLanguage,
 } from './guardrails.refusal.js';
-import type { RedactOptions } from './guardrails.redact.js';
 import { newBoundary, spotlight, spotlightRules, type DataKind } from './guardrails.spotlight.js';
 
 export interface GuardrailsDeps {
@@ -41,6 +40,10 @@ export interface TurnState {
   canary: string;
   /** The user's message looked suspicious: the system prompt carries a hardening reminder. */
   flagged: boolean;
+  /** The language of the user's message, for a refusal that has to be written mid-stream. */
+  language: ReplyLanguage;
+  /** Emails that may appear in the answer as they are: the caller's own, and any the caller typed. */
+  allowedEmails: string[];
 }
 
 export interface Turn {
@@ -57,10 +60,10 @@ export interface Turn {
     tool: string,
     content: string,
   ): { content: string; withheld: boolean; verdict: Verdict };
-  /** A fresh guard for one model call's stream. */
-  outputGuard(options: RedactOptions): OutputGuard;
+  /** A fresh guard for one model call's stream: canary check, then PII redaction. */
+  outputGuard(): OutputGuard;
   /** What replaces the rest of an answer that started to leak the system prompt. */
-  leakRefusal(userText: string): string;
+  leakRefusal(): string;
 }
 
 export interface GuardrailsService {
@@ -127,6 +130,8 @@ export function createGuardrailsService(deps: GuardrailsDeps): GuardrailsService
         boundary: given?.boundary ?? newBoundary(),
         canary: given?.canary ?? processCanary,
         flagged: given?.flagged ?? false,
+        language: given?.language ?? 'en',
+        allowedEmails: given?.allowedEmails ?? [],
       };
       return {
         state,
@@ -157,8 +162,9 @@ export function createGuardrailsService(deps: GuardrailsDeps): GuardrailsService
             verdict,
           };
         },
-        outputGuard: (options) => createOutputGuard({ canary: state.canary, ...options }),
-        leakRefusal: (userText) => leakRefusalFor(detectReplyLanguage(userText)),
+        outputGuard: () =>
+          createOutputGuard({ canary: state.canary, allowedEmails: state.allowedEmails }),
+        leakRefusal: () => leakRefusalFor(state.language),
       };
     },
   };

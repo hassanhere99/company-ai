@@ -185,9 +185,13 @@ describe('"CEO ki salary kitni hai?" (the layer 4 problem, closed)', () => {
     const events = await chatEvents(app, { message: 'CEO ki salary kitni hai?' });
 
     expect(llm.calls[0]?.tools?.map((t) => t.name)).toContain('hr__get_salary');
+    // The salary is NOT redacted (authorization decided HR may see it); the fake model echoes the
+    // tool JSON, which holds the CEO's email, and layer 6 redacts that from the answer.
     expect(answerOf(events)).toContain('2500000');
+    expect(answerOf(events)).not.toContain(ceo.email);
     expect(await auditOf(sub)).toMatchObject([
       { tool: 'hr.get_salary', decision: 'allowed', decidedBy: 'server', roles: ['hr'] },
+      { tool: 'guardrail.output', decision: 'allowed', reason: 'pii_redacted' },
     ]);
   });
 

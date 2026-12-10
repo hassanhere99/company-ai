@@ -15,8 +15,8 @@ score, hits }`; `decide(score, thresholds)`; `detectReplyLanguage`, `refusalFor`
   the optional LLM classifier), `scanContent(text)` (chunks and tool outputs), `refusal(text)`, and
   `newTurn(state?)`, whose `Turn` gives the chat `systemAppendix()` (marker rules, the per-process
   canary, a reminder when the message was flagged), `spotlight(kind, source, content)` (a per-request
-  random boundary), `guardToolOutput(tool, content)` (withholds a `block`), `outputGuard({ allowedEmails })`
-  and `leakRefusal(text)`. `Turn.state` (boundary, canary, flagged) is what a confirmation must restore.
+  random boundary), `guardToolOutput(tool, content)` (withholds a `block`), `outputGuard()`
+  and `leakRefusal()`. `Turn.state` (boundary, canary, flagged, language, allowedEmails) is what a confirmation must restore.
 - **Optional LLM classifier** (`guardrails.classifier.ts`, `GUARDRAILS_LLM_CLASSIFIER=on`): the
   configured small model with a dedicated prompt and Ollama structured output (`format`), temperature 0,
   120 tokens, own timeout; returns `{ injection, confidence, reason }`. A confident "injection" moves

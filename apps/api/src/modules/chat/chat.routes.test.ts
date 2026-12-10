@@ -116,24 +116,27 @@ async function waitFor<T>(read: () => Promise<T | undefined>, timeoutMs = 3000):
 describe('POST /chat: happy path', () => {
   it('streams token events then done, and stores both messages', async () => {
     const user = newUser();
-    const app = buildApp(fakeWith({ when: 'leave', reply: 'You get twenty days' }), user);
+    // Long enough to stream: the redactor keeps a ~40 character tail back until the end.
+    const reply =
+      'You get twenty days of annual leave and ten days of sick leave in a year, as the policy says';
+    const app = buildApp(fakeWith({ when: 'leave', reply }), user);
 
     const events = await chatEvents(app, { message: 'how much leave do I get?' });
 
     const tokens = events.filter((e) => e.event === 'token');
-    expect(answerOf(events)).toBe('You get twenty days');
+    expect(answerOf(events)).toBe(reply);
     expect(tokens.length).toBeGreaterThan(1); // really streamed, not one blob
     expect(events.at(-1)?.event).toBe('done');
     expect(events.filter((e) => e.event === 'done')).toHaveLength(1);
 
     const done = doneOf(events);
-    expect(done.usage.completionTokens).toBe(4);
+    expect(done.usage.completionTokens).toBe(reply.split(' ').length);
     expect(done.usage.promptTokens).toBeGreaterThan(100); // the system prompt is counted too
 
     const history = await conversations.loadHistory(user, done.conversationId);
     expect(history.map((m) => [m.role, m.content, m.interrupted])).toEqual([
       ['user', 'how much leave do I get?', false],
-      ['assistant', 'You get twenty days', false],
+      ['assistant', reply, false],
     ]);
     expect(history[1]?.id).toBe(done.messageId);
   });
@@ -312,7 +315,9 @@ describe('POST /chat: provider failures', () => {
     const res = await post(buildApp(fake, user), { message: 'x' });
     const events = parseSse(await res.text());
 
-    expect(events.map((e) => e.event)).toEqual(['token', 'token', 'error']);
+    // The held-back tail is released when the model fails, so nothing it said is lost.
+    expect(events.map((e) => e.event)).toEqual(['token', 'error']);
+    expect(answerOf(events)).toBe('one two ');
     const history = await conversations.loadHistory(user, conversationIdOf(res));
     expect(history.map((m) => [m.role, m.content, m.interrupted])).toEqual([
       ['user', 'x', false],

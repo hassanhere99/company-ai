@@ -19,6 +19,7 @@ export {
 } from './guardrails.output.js';
 export {
   createStreamRedactor,
+  findEmails,
   redactText,
   type PiiCounts,
   type PiiKind,

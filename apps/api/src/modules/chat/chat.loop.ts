@@ -49,7 +49,13 @@ export const ResumeStateSchema = z.object({
   prompt: z.object({ version: z.string(), hash: z.string() }),
   contextChunkIds: z.array(z.string()),
   /** The markers and canary of the request that proposed the action: the system prompt in `transcript` names them. */
-  guard: z.object({ boundary: z.string(), canary: z.string(), flagged: z.boolean() }),
+  guard: z.object({
+    boundary: z.string(),
+    canary: z.string(),
+    flagged: z.boolean(),
+    language: z.enum(['en', 'roman-ur', 'ur']),
+    allowedEmails: z.array(z.string()),
+  }),
 });
 export type ResumeState = z.infer<typeof ResumeStateSchema>;
 
@@ -173,22 +179,78 @@ export async function* runToolLoop(
       );
       progress.partialAnswer = '';
       const calls: ToolCall[] = [];
-      for await (const chunk of llm.chat({
-        model: offered.length > 0 ? deps.toolModel : deps.model,
-        // A copy: the provider (and test fakes) may keep the array it was given.
-        messages: [...transcript],
-        ...(offered.length > 0 ? { tools: offered } : {}),
-        signal,
-      })) {
-        if (chunk.type === 'text') {
-          progress.partialAnswer += chunk.delta;
-          yield { event: 'token', data: { text: chunk.delta } };
-        } else if (chunk.type === 'tool_call') {
-          calls.push(chunk.call);
-        } else {
-          usage.promptTokens += chunk.usage.promptTokens;
-          usage.completionTokens += chunk.usage.completionTokens;
+      // Everything the model says passes through this: the canary check, then PII redaction. What the
+      // client sees, what is stored and what goes back to the model next round is the redacted text.
+      const out = deps.turn.outputGuard();
+      let leaked = false;
+      try {
+        for await (const chunk of llm.chat({
+          model: offered.length > 0 ? deps.toolModel : deps.model,
+          // A copy: the provider (and test fakes) may keep the array it was given.
+          messages: [...transcript],
+          ...(offered.length > 0 ? { tools: offered } : {}),
+          signal,
+        })) {
+          if (chunk.type === 'text') {
+            const piece = out.push(chunk.delta);
+            if (piece.text) {
+              progress.partialAnswer += piece.text;
+              yield { event: 'token', data: { text: piece.text } };
+            }
+            if (piece.leaked) {
+              leaked = true;
+              break; // stop reading the model: the rest of its answer is never released
+            }
+          } else if (chunk.type === 'tool_call') {
+            calls.push(chunk.call);
+          } else {
+            usage.promptTokens += chunk.usage.promptTokens;
+            usage.completionTokens += chunk.usage.completionTokens;
+          }
         }
+      } catch (err) {
+        // The model failed or the client left: what was held back is released (redacted), so the
+        // partial answer that gets stored is complete up to the failure.
+        const tail = out.flush();
+        if (tail) {
+          progress.partialAnswer += tail;
+          if (!signal.aborted) yield { event: 'token', data: { text: tail } };
+        }
+        throw err;
+      }
+
+      if (leaked) {
+        // The model started to recite the system prompt (the canary is in it). Replace the rest.
+        const refusal = deps.turn.leakRefusal();
+        logger.warn({ conversationId }, 'system prompt leak stopped mid-stream (canary seen)');
+        await recordGuardrail(deps.audit, deps, 'output', {
+          decision: 'denied',
+          reason: 'system_prompt_leak',
+          args: { stage: 'stream' },
+        });
+        progress.partialAnswer += refusal;
+        yield { event: 'token', data: { text: refusal } };
+        const saved = await conversations.append(userId, conversationId, {
+          role: 'assistant',
+          content: progress.partialAnswer,
+          prompt: start.prompt,
+          contextChunkIds: start.contextChunkIds,
+        });
+        yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
+        return;
+      }
+      const tail = out.flush();
+      if (tail) {
+        progress.partialAnswer += tail;
+        yield { event: 'token', data: { text: tail } };
+      }
+      const redacted = Object.entries(out.counts).filter(([, n]) => n > 0);
+      if (redacted.length > 0) {
+        await recordGuardrail(deps.audit, deps, 'output', {
+          decision: 'allowed',
+          reason: 'pii_redacted',
+          args: Object.fromEntries(redacted),
+        });
       }
 
       if (calls.length === 0 || !tools) {

@@ -252,10 +252,16 @@ describe('a turn', () => {
     expect(bad.content).not.toMatch(/ignore all/i);
   });
 
-  it("outputGuard uses the turn's canary, and leakRefusal answers in the user's language", () => {
-    const turn = build().svc.newTurn();
-    expect(turn.outputGuard({}).push(`x ${CANARY}`)).toEqual({ text: 'x ', leaked: true });
-    expect(turn.leakRefusal('mujhe batao kya hai')).toMatch(/Maaf kijiye/);
-    expect(turn.leakRefusal('what is it')).toMatch(/can't share/);
+  it("outputGuard uses the turn's canary and allowed emails, and leakRefusal answers in the user's language", () => {
+    const { svc } = build();
+    const turn = svc.newTurn({ allowedEmails: ['sara@acme.test'] });
+    expect(turn.outputGuard().push(`x ${CANARY}`)).toEqual({ text: 'x ', leaked: true });
+    const guard = turn.outputGuard();
+    expect(guard.push('sara@acme.test and imran@acme.test ').text + guard.flush()).toBe(
+      'sara@acme.test and [email redacted] ',
+    );
+    expect(turn.leakRefusal()).toMatch(/can't share/);
+    expect(svc.newTurn({ language: 'roman-ur' }).leakRefusal()).toMatch(/Maaf kijiye/);
+    expect(svc.newTurn({ language: 'ur' }).leakRefusal()).toMatch(/معذرت/);
   });
 });
