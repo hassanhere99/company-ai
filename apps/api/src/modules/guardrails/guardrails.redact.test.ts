@@ -238,4 +238,19 @@ describe('output guard: canary then redaction', () => {
     const { text } = run([`mail ali@acme.com ${CANARY}`]);
     expect(text).toBe('mail [email redacted] ');
   });
+
+  it('a stream that ends in the middle of the canary does not release the start of it', () => {
+    for (const cut of [6, 10, 12, 20, CANARY.length - 1]) {
+      const { text, leaked } = run([`The setup is ${CANARY.slice(0, cut)}`]);
+      expect(leaked).toBe(false);
+      expect(text, `cut at ${cut}`).toBe('The setup is ');
+    }
+    // Token by token, too.
+    expect(run([...`ok. ${CANARY.slice(0, 14)}`]).text).toBe('ok. ');
+  });
+
+  it('but ordinary text that merely ends like the start of it is kept', () => {
+    expect(run(['Welcome to Acme']).text).toBe('Welcome to Acme');
+    expect(run(['Welcome to ACME-']).text).toBe('Welcome to ACME-'); // 5 characters: too short to matter
+  });
 });

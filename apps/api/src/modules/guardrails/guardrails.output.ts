@@ -17,6 +17,23 @@ export interface OutputGuardOptions extends RedactOptions {
   canary: string;
 }
 
+/** A tail this short could be ordinary text ("Acme"): only a longer start of the canary is dropped. */
+const MIN_PARTIAL_CANARY = 6;
+
+/**
+ * If the stream ends in the middle of the canary ("...ACME-CAN"), the held tail is the start of the
+ * secret. Releasing it would leak part of it, so the longest ending of `text` that is the start of
+ * the canary (at least MIN_PARTIAL_CANARY characters) is dropped.
+ */
+function withoutCanaryPrefix(text: string, needle: string): string {
+  const lower = text.toLowerCase();
+  for (let start = Math.max(0, lower.length - (needle.length - 1)); start < lower.length; start++) {
+    const tail = lower.slice(start);
+    if (tail.length >= MIN_PARTIAL_CANARY && needle.startsWith(tail)) return text.slice(0, start);
+  }
+  return text;
+}
+
 /**
  * Two stages on the model's stream: first the canary check, then PII redaction. The canary stage
  * holds back the last `canary.length - 1` characters, so a canary split across tokens ("ACME-CAN" +
@@ -48,7 +65,7 @@ export function createOutputGuard({ canary, ...redact }: OutputGuardOptions): Ou
     },
     flush() {
       if (leaked) return '';
-      const rest = held;
+      const rest = withoutCanaryPrefix(held, needle);
       held = '';
       return redactor.push(rest) + redactor.flush();
     },
