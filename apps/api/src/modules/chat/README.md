@@ -33,7 +33,8 @@ approves or rejects a write action the model proposed.
   as ordinary `token` events and a `done`, it is stored as the assistant's answer, and the decision is
   audited as `guardrail.input` / `denied` / `injection_blocked` (rule ids and score, never the text).
   `flag`: it proceeds, is audited as `allowed` / `injection_flagged`, and the system prompt gets a
-  reminder for this turn. Every system prompt gets `turn.systemAppendix()` (marker rules, canary).
+  reminder for this turn. Every system prompt gets `turn.systemAppendix()` (marker rules, canary); the stored `prompt_version`
+  is `v3+g1` and `prompt_hash` is sha256(prompt template hash + guardrails text hash).
   Untrusted text is wrapped in per-request random markers: each retrieved chunk (`rag` marks, `chat`
   supplies the wrapper) and every MCP tool output. A tool output the heuristics block is replaced by
   a neutral notice before the model sees it, the client's `tool_result` says it was withheld, and it is

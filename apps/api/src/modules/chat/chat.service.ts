@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ChatRequest, Role, SseEvent } from '@company-ai/contracts';
 import { AppError } from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
@@ -197,7 +198,13 @@ export function createChatService({
         userName,
         today: now().toISOString().slice(0, 10),
       });
-      const promptTrace = { version: prompt.version, hash: prompt.hash };
+      // What the model is told = the prompt template + this layer's static text. One hash names both.
+      const promptTrace = {
+        version: `${prompt.version}+${guardrails.promptTrace.version}`,
+        hash: createHash('sha256')
+          .update(`${prompt.hash}\n${guardrails.promptTrace.hash}`)
+          .digest('hex'),
+      };
       /** Chunks the model was shown, in citation order. Stored with the answer. */
       let contextChunkIds: string[] = [];
       const auditCtx = { userId, roles, requestId };

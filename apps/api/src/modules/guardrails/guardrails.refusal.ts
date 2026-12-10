@@ -51,3 +51,8 @@ const LEAK_REFUSALS: Record<ReplyLanguage, string> = {
 export function leakRefusalFor(language: ReplyLanguage): string {
   return LEAK_REFUSALS[language];
 }
+
+/** Every fixed reply this module can write, for hashing: changing a word changes what users see. */
+export function allReplies() {
+  return { refusals: REFUSALS, leakRefusals: LEAK_REFUSALS };
+}

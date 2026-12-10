@@ -17,6 +17,11 @@ score, hits }`; `decide(score, thresholds)`; `detectReplyLanguage`, `refusalFor`
   canary, a reminder when the message was flagged), `spotlight(kind, source, content)` (a per-request
   random boundary), `guardToolOutput(tool, content)` (withholds a `block`), `outputGuard()`
   and `leakRefusal()`. `Turn.state` (boundary, canary, flagged, language, allowedEmails) is what a confirmation must restore.
+- **Prompt traceability** (`guardrails.template.ts`): the text added to the system prompt is a versioned
+  template (`APPENDIX_VERSION`, `{{boundary}}`, `{{canary}}`, a reminder for flagged messages).
+  `promptTrace` is the version and sha256 of that template plus every other fixed text of the layer
+  (withheld notice, refusals). Chat combines it with the prompt template's hash, so a stored answer's hash
+  still names everything the model was told. Per-request values (canary, markers) are not hashed.
 - **Optional LLM classifier** (`guardrails.classifier.ts`, `GUARDRAILS_LLM_CLASSIFIER=on`): the
   configured small model with a dedicated prompt and Ollama structured output (`format`), temperature 0,
   120 tokens, own timeout; returns `{ injection, confidence, reason }`. A confident "injection" moves

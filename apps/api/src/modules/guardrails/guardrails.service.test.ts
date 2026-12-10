@@ -179,6 +179,45 @@ describe('the LLM classifier itself', () => {
   });
 });
 
+describe('promptTrace: what the model is told, as a version and a hash', () => {
+  const trace = (extra: Partial<Parameters<typeof createGuardrailsService>[0]> = {}) =>
+    build(extra).svc.promptTrace;
+
+  it('is stable for the same text, whatever the canary', () => {
+    expect(trace().hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(trace().hash).toBe(trace({ canary: 'ACME-CANARY-ffffffffffffffff' }).hash);
+    expect(trace().version).toBe('g1');
+  });
+
+  it('changes when the appendix body or the reminder changes', () => {
+    const base = { body: 'A {{boundary}} {{canary}}', reminder: 'R' };
+    const h = (t: typeof base) => trace({ appendixTemplate: t }).hash;
+    expect(h(base)).not.toBe(h({ ...base, body: 'B {{boundary}} {{canary}}' }));
+    expect(h(base)).not.toBe(h({ ...base, reminder: 'R!' }));
+    expect(h(base)).not.toBe(trace().hash);
+  });
+
+  it('refuses a template without a marker token or a canary', () => {
+    expect(() => trace({ appendixTemplate: { body: 'no placeholders', reminder: '' } })).toThrow(
+      /\{\{boundary\}\}/,
+    );
+    expect(() => trace({ appendixTemplate: { body: '{{boundary}} only', reminder: '' } })).toThrow(
+      /\{\{canary\}\}/,
+    );
+  });
+
+  it('the rendered appendix has the per-request values and the reminder only when flagged', () => {
+    const { svc } = build({
+      appendixTemplate: { body: 'b={{boundary}} c={{canary}}', reminder: 'REM' },
+    });
+    const turn = svc.newTurn({ boundary: 'abc' });
+    expect(turn.systemAppendix()).toBe(`b=abc c=${CANARY}`);
+    expect(svc.newTurn({ boundary: 'abc', flagged: true }).systemAppendix()).toBe(
+      `b=abc c=${CANARY}\nREM`,
+    );
+  });
+});
+
 describe('a turn', () => {
   it('the system appendix carries the markers rule and the canary; the reminder only when flagged', () => {
     const { svc } = build();

@@ -40,3 +40,8 @@ export {
   type Turn,
   type TurnState,
 } from './guardrails.service.js';
+export {
+  APPENDIX_VERSION,
+  DEFAULT_APPENDIX_TEMPLATE,
+  type AppendixTemplate,
+} from './guardrails.template.js';

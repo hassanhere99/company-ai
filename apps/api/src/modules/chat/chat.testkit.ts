@@ -1,5 +1,6 @@
 import { SseEventSchema, type SseEvent } from '@company-ai/contracts';
 import { expect } from 'vitest';
+import { createHash } from 'node:crypto';
 import type { AuditEntry } from '../audit/index.js';
 import { createGuardrailsService } from '../guardrails/index.js';
 
@@ -125,4 +126,17 @@ export function testGuardrails() {
  */
 export function withoutMarkers(text: string): string {
   return text.replace(/<<DATA-[0-9a-f]+ [^>\n]*>>\n/g, '').replace(/\n<<END-[0-9a-f]+>>/g, '');
+}
+
+/** The version and hash a chat service stores for a prompt template plus the guardrails' static text. */
+export function expectedPromptTrace(
+  prompt: { version: string; hash: string },
+  guardrails: { promptTrace: { version: string; hash: string } } = testGuardrails(),
+) {
+  return {
+    version: `${prompt.version}+${guardrails.promptTrace.version}`,
+    hash: createHash('sha256')
+      .update(`${prompt.hash}\n${guardrails.promptTrace.hash}`)
+      .digest('hex'),
+  };
 }

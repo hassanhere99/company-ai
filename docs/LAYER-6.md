@@ -50,6 +50,8 @@ flowchart TD
    whole text for every possible split (tested at every index). The client, the database and the next
    model round only see the redacted text. Your own email, and emails you typed, are kept.
 
+The text this layer adds to the system prompt is a versioned template too. The hash stored on each answer covers the prompt template **and** that text, so layer 2's promise (the hash names exactly what the model was told) still holds. The per-request canary and marker token are not in the hash; the fact that they are there is.
+
 Every decision is a row in `audit_log` (`guardrail.input`, `guardrail.tool_output`,
 `guardrail.output`) with rule ids and scores, never the text.
 

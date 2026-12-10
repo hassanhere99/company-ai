@@ -24,6 +24,11 @@ import {
 import { estimateTokens } from '../../core/tokens.js';
 import { formatContextBlock } from '../rag/index.js';
 import { createPromptsService, type PromptsService } from '../prompts/index.js';
+import {
+  createGuardrailsService,
+  DEFAULT_APPENDIX_TEMPLATE,
+  type GuardrailsService,
+} from '../guardrails/index.js';
 import { createChatRoutes, createChatService } from './index.js';
 import {
   answerOf,
@@ -32,6 +37,7 @@ import {
   parseSse,
   post,
   permissiveAuth,
+  expectedPromptTrace,
   recordingAudit,
   testGuardrails,
 } from './chat.testkit.js';
@@ -47,6 +53,7 @@ const realPrompts = createPromptsService({ dir: templatesDir, version: 'v1' });
 interface BuildOptions {
   prompts?: PromptsService;
   contextBudgetTokens?: number;
+  guardrails?: GuardrailsService;
 }
 
 function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) {
@@ -70,7 +77,7 @@ function buildApp(llm: LLMProvider, userId: string, options: BuildOptions = {}) 
         toolModel: 'test-model-big',
         auth: permissiveAuth,
         audit: recordingAudit(),
-        guardrails: testGuardrails(),
+        guardrails: options.guardrails ?? testGuardrails(),
         maxToolIterations: 5,
         prompts: options.prompts ?? realPrompts,
         rag: { retrieve: () => Promise.resolve([]) }, // retrieval has its own tests in chat.rag.test.ts
@@ -423,8 +430,8 @@ describe('layer 2: prompt version and hash are stored on the answer', () => {
     expect(question).toMatchObject({ role: 'user', promptVersion: null, promptHash: null });
     expect(answer).toMatchObject({
       role: 'assistant',
-      promptVersion: 'v1',
-      promptHash: realPrompts.hash,
+      promptVersion: expectedPromptTrace(realPrompts).version,
+      promptHash: expectedPromptTrace(realPrompts).hash,
     });
     expect(answer?.promptHash).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -447,6 +454,28 @@ describe('layer 2: prompt version and hash are stored on the answer', () => {
     expect(hashes[0]).not.toBe(hashes[1]);
   });
 
+  it('changing the guardrails appendix template changes the stored hash too (and so does the prompt)', async () => {
+    const stored = async (appendixBody: string) => {
+      const user = newUser();
+      const app = buildApp(createFakeProvider(), user, {
+        guardrails: createGuardrailsService({
+          thresholds: { flagAt: 4, blockAt: 8 },
+          logger: { warn: () => undefined },
+          appendixTemplate: { ...DEFAULT_APPENDIX_TEMPLATE, body: appendixBody },
+        }),
+      });
+      const done = doneOf(await chatEvents(app, { message: 'hi' }));
+      return (await conversations.loadHistory(user, done.conversationId))[1]?.promptHash ?? '';
+    };
+    const a = await stored('Rules {{boundary}} {{canary}}');
+    const b = await stored('Rules! {{boundary}} {{canary}}');
+    const again = await stored('Rules {{boundary}} {{canary}}');
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(a).not.toBe(b);
+    expect(again).toBe(a); // per-request canary and markers are NOT in the hash
+    expect(a).not.toBe(realPrompts.hash); // the stored hash covers more than the prompt template
+  });
+
   it('also stamps an answer that was cut short', async () => {
     const user = newUser();
     const fake = fakeWith({
@@ -458,7 +487,10 @@ describe('layer 2: prompt version and hash are stored on the answer', () => {
     const res = await post(buildApp(fake, user), { message: 'x' });
     await res.text();
     const answer = (await conversations.loadHistory(user, conversationIdOf(res)))[1];
-    expect(answer).toMatchObject({ interrupted: true, promptHash: realPrompts.hash });
+    expect(answer).toMatchObject({
+      interrupted: true,
+      promptHash: expectedPromptTrace(realPrompts).hash,
+    });
   });
 });
 
