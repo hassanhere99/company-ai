@@ -1,0 +1,21 @@
+{
+  "name": "@company-ai/oidc",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testkit": "./src/testkit.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@company-ai/contracts": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^5.0.0",
+    "jose": "^6.1.0",
+    "zod": "^4.6.7"
+  }
+}
