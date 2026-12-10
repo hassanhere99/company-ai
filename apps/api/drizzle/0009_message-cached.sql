@@ -1,0 +1,1 @@
+ALTER TABLE "messages" ADD COLUMN "cached" boolean DEFAULT false NOT NULL;

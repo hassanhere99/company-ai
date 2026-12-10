@@ -70,6 +70,11 @@ export const DoneEventSchema = z.object({
     conversationId: z.uuid(),
     messageId: z.uuid(),
     usage: UsageSchema,
+    /**
+     * True when the answer was replayed from the cache (layer 7): no model was called for it. The
+     * tokens and citations are the stored ones; the stream looks the same either way.
+     */
+    cached: z.boolean().default(false),
   }),
 });
 

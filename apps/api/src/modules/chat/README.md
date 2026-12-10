@@ -11,7 +11,7 @@ approves or rejects a write action the model proposed.
 - **Response**: `text/event-stream`, header `X-Conversation-Id`. Events `citation`* (one per
   passage sent to the model: `n`, `documentId`, `chunkId`, `title`, `headingPath`, `score`), then
   `token`*, and between model calls `tool_call` and `tool_result` (a short summary, never the raw
-  data); then the stream ends with exactly one of `done` (`conversationId`, `messageId`, `usage`),
+  data); then the stream ends with exactly one of `done` (`conversationId`, `messageId`, `usage`, `cached`),
   `error` (`code`, safe `message`) or `confirmation_required` (`actionId`, `tool`, `argsSummary`,
   `expiresAt`: a write action is waiting for a human).
 - **Tool loop** (`chat.loop.ts`): with tools up, the model gets them and `MODEL_BIG` answers (small

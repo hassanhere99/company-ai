@@ -60,6 +60,18 @@ describe('SseEventSchema', () => {
     expect(SseEventSchema.safeParse(sample).success).toBe(true);
   });
 
+  it('done carries cached, false when the sender did not say', () => {
+    const base = {
+      conversationId: uuid,
+      messageId: uuid,
+      usage: { promptTokens: 0, completionTokens: 0 },
+    };
+    const parsed = SseEventSchema.parse({ event: 'done', data: base });
+    expect(parsed.event === 'done' && parsed.data.cached).toBe(false);
+    const hit = SseEventSchema.parse({ event: 'done', data: { ...base, cached: true } });
+    expect(hit.event === 'done' && hit.data.cached).toBe(true);
+  });
+
   it('rejects unknown events and malformed payloads', () => {
     expect(SseEventSchema.safeParse({ event: 'ping', data: {} }).success).toBe(false);
     expect(SseEventSchema.safeParse({ event: 'token', data: {} }).success).toBe(false);

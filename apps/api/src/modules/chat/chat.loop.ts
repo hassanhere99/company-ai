@@ -236,7 +236,10 @@ export async function* runToolLoop(
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
         });
-        yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
+        yield {
+          event: 'done',
+          data: { conversationId, messageId: saved.id, usage, cached: false },
+        };
         return;
       }
       const tail = out.flush();
@@ -262,7 +265,10 @@ export async function* runToolLoop(
           prompt: start.prompt,
           contextChunkIds: start.contextChunkIds,
         });
-        yield { event: 'done', data: { conversationId, messageId: saved.id, usage } };
+        yield {
+          event: 'done',
+          data: { conversationId, messageId: saved.id, usage, cached: false },
+        };
         return;
       }
       round = { assistantText: progress.partialAnswer, calls, results: [], index: 0 };

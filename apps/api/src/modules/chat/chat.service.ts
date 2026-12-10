@@ -239,6 +239,7 @@ export function createChatService({
               conversationId,
               messageId: saved.id,
               usage: { promptTokens: 0, completionTokens: 0 },
+              cached: false,
             },
           };
           return;
