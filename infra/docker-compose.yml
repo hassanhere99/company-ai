@@ -38,6 +38,23 @@ services:
       timeout: 5s
       retries: 10
 
+  keycloak:
+    # Pinned to a 26.x release: standard token exchange (RFC 8693) is on by default from 26.2.
+    image: quay.io/keycloak/keycloak:26.4.1
+    # start-dev: HTTP, an in-container H2 database, no TLS. Development only.
+    # --import-realm loads every *.json from /opt/keycloak/data/import when the realm does not exist
+    # yet (it never overwrites). To reload the realm file after editing it: docker compose down -v.
+    command: ['start-dev', '--import-realm']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Tokens carry iss=http://localhost:8080/realms/acme whichever address reached Keycloak.
+      KC_HOSTNAME: http://localhost:8080
+    ports: ['8080:8080']
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    # No healthcheck: the Keycloak image has no curl or wget. Open http://localhost:8080 to see it is up.
+
   jaeger:
     image: jaegertracing/all-in-one:1.62.0
     environment:
