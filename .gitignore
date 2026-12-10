@@ -7,3 +7,6 @@ coverage
 *.log
 .DS_Store
 *.tsbuildinfo
+
+# Redis dumps (a local redis-server started in the repo directory writes one)
+dump.rdb
